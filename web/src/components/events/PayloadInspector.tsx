@@ -2,13 +2,17 @@ import { useEffect, useState } from 'react'
 import type { ForwardingStatus, TunnelAck, WebhookEventView } from '../../types'
 import { byteSize, formatBytes } from '../../lib/bytes'
 import {
+  attemptCapHint,
   displayForwardStatus,
   forwardLooksFailed,
+  INGEST_ACK_NOTE,
+  INGEST_ACK_TAB_LABEL,
   INGEST_STATUS_CODE,
   ingestResponseBody,
   ingestResponseHeaders,
   isInspectOnlyError,
 } from '../../lib/forwarding'
+import { contentTypeLabel, queryParamEntries } from '../../lib/requestInspect'
 import { JsonBodyPanel } from './JsonBodyPanel'
 import { HeadersTable, KeyValueTable } from './KeyValueTable'
 import { CopyButton } from '../ui/CopyButton'
@@ -25,7 +29,9 @@ import { cn } from '@/lib/utils'
 type Props = {
   item: WebhookEventView | null
   loading?: boolean
+  detailError?: string | null
   canReplay: boolean
+  replayReason: string
   onReplay: () => void
 }
 
@@ -211,6 +217,7 @@ function SummaryStrip({ item, ack }: { item: WebhookEventView; ack: TunnelAck | 
 
 function RequestPanel({ item }: { item: WebhookEventView }) {
   const headers = asRecord(item.event.headers)
+  const queryParams = queryParamEntries(item.event.query_params)
   const rawBody = resolveRawBody(item.event)
   const size = formatBytes(byteSize(rawBody))
   const inspectOnly = isInspectOnlyError(item.event.last_error)
@@ -241,6 +248,16 @@ function RequestPanel({ item }: { item: WebhookEventView }) {
                   {item.event.method}
                 </Badge>
               ),
+            },
+            {
+              label: 'Content-Type',
+              value: (
+                <span className="font-mono text-xs">{contentTypeLabel(item.event.content_type)}</span>
+              ),
+              copyValue:
+                item.event.content_type && item.event.content_type.trim()
+                  ? item.event.content_type
+                  : undefined,
             },
             {
               label: 'Accepted',
@@ -289,6 +306,7 @@ function RequestPanel({ item }: { item: WebhookEventView }) {
         />
         <HeadersTable title="Request Headers" headers={headers} />
       </div>
+      <HeadersTable title="Query Params" headers={queryParams} />
       <JsonBodyPanel title="Request Body" rawBody={rawBody} />
     </div>
   )
@@ -328,15 +346,21 @@ function AttemptPicker({
 
 function EmptyForwardState({ item }: { item: WebhookEventView }) {
   const inspectOnly = isInspectOnlyError(item.event.last_error)
+  const capHint = attemptCapHint(item.event.attempt_count, item.event.forwarding_status)
   return (
     <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-lg border border-border bg-card px-6 text-center text-sm text-muted-foreground">
       <p className="m-0">
         {inspectOnly
           ? 'No forward yet — set forward_to on the endpoint to deliver this webhook to localhost.'
-          : 'No localhost delivery yet.'}
+          : capHint
+            ? capHint
+            : 'No localhost delivery yet.'}
       </p>
       {inspectOnly && item.event.last_error ? (
         <p className="m-0 font-mono text-xs text-muted-foreground">{item.event.last_error}</p>
+      ) : null}
+      {!inspectOnly && item.event.last_error && !capHint ? (
+        <p className="m-0 font-mono text-xs text-destructive">{item.event.last_error}</p>
       ) : null}
     </div>
   )
@@ -348,9 +372,12 @@ function ResponsePanel({ item }: { item: WebhookEventView }) {
 
   return (
     <div className="@container flex flex-col gap-3">
+      <p className="m-0 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        {INGEST_ACK_NOTE}
+      </p>
       <div className="grid gap-3 @min-[480px]:grid-cols-2">
         <KeyValueTable
-          title="Details"
+          title="Ingest Acknowledgment"
           rows={[
             {
               label: 'Status',
@@ -375,9 +402,9 @@ function ResponsePanel({ item }: { item: WebhookEventView }) {
             },
           ]}
         />
-        <HeadersTable title="Response Headers" headers={headers} />
+        <HeadersTable title="Ingest Response Headers" headers={headers} />
       </div>
-      <JsonBodyPanel title="Response Body" rawBody={body} />
+      <JsonBodyPanel title="Ingest Response Body" rawBody={body} />
     </div>
   )
 }
@@ -508,11 +535,26 @@ function useSelectedAck(acks: readonly TunnelAck[]): {
   return { ack, selectAck: setSelectedId }
 }
 
-export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) {
+export function PayloadInspector({
+  item,
+  loading,
+  detailError,
+  canReplay,
+  replayReason,
+  onReplay,
+}: Props) {
   if (!item && loading) {
     return (
       <div className="flex h-full items-center justify-center bg-muted/30 text-sm text-muted-foreground">
         Loading event…
+      </div>
+    )
+  }
+
+  if (!item && detailError) {
+    return (
+      <div className="flex h-full items-center justify-center bg-destructive/10 px-4 text-sm text-destructive">
+        Failed to load event: {detailError}
       </div>
     )
   }
@@ -529,7 +571,9 @@ export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) 
     <PayloadInspectorBody
       item={item}
       loading={loading}
+      detailError={detailError}
       canReplay={canReplay}
+      replayReason={replayReason}
       onReplay={onReplay}
     />
   )
@@ -538,23 +582,33 @@ export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) 
 function PayloadInspectorBody({
   item,
   loading,
+  detailError,
   canReplay,
+  replayReason,
   onReplay,
 }: {
   item: WebhookEventView
   loading?: boolean
+  detailError?: string | null
   canReplay: boolean
+  replayReason: string
   onReplay: () => void
 }) {
   const summaryAck = latestAck(item)
   const acks = item.acks
   const { ack, selectAck } = useSelectedAck(acks)
+  const capHint = attemptCapHint(item.event.attempt_count, item.event.forwarding_status)
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-muted/30">
       {loading ? (
         <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1 font-mono text-[11px] text-muted-foreground">
           Refreshing detail…
+        </div>
+      ) : null}
+      {detailError ? (
+        <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-1 text-[11px] text-destructive">
+          Detail refresh failed: {detailError}
         </div>
       ) : null}
       <Tabs defaultValue="request" className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
@@ -564,7 +618,7 @@ function PayloadInspectorBody({
               Request
             </TabsTrigger>
             <TabsTrigger value="response" className="rounded-none px-3 py-2.5 text-xs">
-              Response
+              {INGEST_ACK_TAB_LABEL}
             </TabsTrigger>
             <TabsTrigger value="delivery" className="rounded-none px-3 py-2.5 text-xs">
               Delivery
@@ -583,16 +637,17 @@ function PayloadInspectorBody({
                   Replay to Localhost
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>
-                {canReplay
-                  ? 'Resend to forward location'
-                  : 'Requires bridge connected, forwarding on, and forward_to set'}
-              </TooltipContent>
+              <TooltipContent>{replayReason}</TooltipContent>
             </Tooltip>
           </div>
         </div>
 
         <SummaryStrip item={item} ack={summaryAck} />
+        {capHint ? (
+          <div className="shrink-0 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+            {capHint}
+          </div>
+        ) : null}
 
         <TabsContent
           value="request"

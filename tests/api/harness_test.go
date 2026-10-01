@@ -1,0 +1,126 @@
+package api_test
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/wireshed/wireshed/internal/api"
+	"github.com/wireshed/wireshed/internal/bridge"
+	"github.com/wireshed/wireshed/internal/endpoint"
+	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/tests/testutil"
+)
+
+const testAdminKey = "test-admin-key"
+
+type fakeHub struct {
+	mu         sync.Mutex
+	hasClients bool
+	dispatched []bridge.DispatchEvent
+	updated    []bridge.UpdatedFrame
+	onAck      bridge.AckHandler
+	onConnect  bridge.ConnectHandler
+}
+
+func (h *fakeHub) HasClients(string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hasClients
+}
+
+func (h *fakeHub) DispatchToSlug(_ string, ev bridge.DispatchEvent) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dispatched = append(h.dispatched, ev)
+	if h.hasClients {
+		return 1
+	}
+	return 0
+}
+
+func (h *fakeHub) BroadcastUpdated(_ string, frame bridge.UpdatedFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.updated = append(h.updated, frame)
+}
+
+func (h *fakeHub) ServeWS(http.ResponseWriter, *http.Request, string, string) {}
+
+func (h *fakeHub) SetAckHandler(fn bridge.AckHandler) { h.onAck = fn }
+
+func (h *fakeHub) SetConnectHandler(fn bridge.ConnectHandler) { h.onConnect = fn }
+
+func (h *fakeHub) lastDispatch() (bridge.DispatchEvent, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.dispatched) == 0 {
+		return bridge.DispatchEvent{}, false
+	}
+	return h.dispatched[len(h.dispatched)-1], true
+}
+
+func (h *fakeHub) dispatchCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.dispatched)
+}
+
+type testEnv struct {
+	handler   http.Handler
+	endpoints *endpoint.Store
+	events    *event.Store
+	hub       *fakeHub
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	pool := testutil.Open(t)
+	testutil.Reset(t, pool)
+	hub := &fakeHub{}
+	endpoints := endpoint.NewStore(pool)
+	events := event.NewStore(pool)
+	srv := api.NewServer(api.Options{
+		Endpoints:    endpoints,
+		Events:       events,
+		Hub:          hub,
+		Pinger:       pool,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		AdminKey:     testAdminKey,
+		WebOrigin:    "http://localhost:5173",
+		PublicBase:   "http://localhost:8080",
+		MaxBodyBytes: 1 << 20,
+	})
+	return &testEnv{
+		handler:   srv.Handler(),
+		endpoints: endpoints,
+		events:    events,
+		hub:       hub,
+	}
+}
+
+func (e *testEnv) adminReq(t *testing.T, method, path string, body io.Reader) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(method, path, body)
+	req.Header.Set("X-Admin-Key", testAdminKey)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec.Result()
+}
+
+func (e *testEnv) publicReq(t *testing.T, method, path string, body io.Reader, headers map[string]string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(method, path, body)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec.Result()
+}

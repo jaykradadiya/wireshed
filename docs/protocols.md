@@ -4,12 +4,15 @@
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
+| GET | `/healthz` | none | Readiness: `200 ok` if DB ping succeeds; `503` if not |
 | POST | `/h/{slug}` | none | Public ingest |
 | POST | `/v1/endpoints` | `X-Admin-Key` | Create |
 | GET | `/v1/endpoints` | `X-Admin-Key` | List |
+| PATCH | `/v1/endpoints/{id}` | `X-Admin-Key` | Update name / forward_to / is_active |
 | DELETE | `/v1/endpoints/{id}` | `X-Admin-Key` | Delete endpoint + events |
 | GET | `/v1/endpoints/{slug}/events` | `X-Admin-Key` | List events |
 | GET | `/v1/events/{id}` | `X-Admin-Key` | Event + attempts |
+| DELETE | `/v1/events/{id}` | `X-Admin-Key` | Delete one event |
 | POST | `/v1/events/{id}/replay` | `X-Admin-Key` | Re-dispatch |
 | POST | `/v1/endpoints/{slug}/test` | `X-Admin-Key` | Synthetic event |
 | GET | `/v1/bridge` | query `token` | WebSocket |

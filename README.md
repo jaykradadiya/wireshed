@@ -25,6 +25,8 @@ cd web && npm install && npm run dev
 
 See [docs/README.md](docs/README.md) for architecture, system design, data model, protocols, and how to extend.
 
+Production self-host: [docs/deploy.md](docs/deploy.md) (VPS + Compose, env, managed DB options).
+
 ## Stack
 
 - Go server (`cmd/server`) + PostgreSQL 16

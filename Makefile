@@ -1,4 +1,4 @@
-.PHONY: up down run-server build-server tidy
+.PHONY: up down run-server build-server tidy test test-go test-web
 
 up:
 	docker compose up -d postgres
@@ -14,3 +14,12 @@ build-server:
 
 run-server:
 	set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/server
+
+test: test-go test-web
+
+test-go:
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$${DATABASE_URL}}" go test ./tests/...
+	go build ./...
+test-web:
+	cd web && npm test

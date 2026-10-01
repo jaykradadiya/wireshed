@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { WebhookIcon } from 'lucide-react'
+import { DeleteEventDialog } from './components/events/DeleteEventDialog'
 import { LiveEventView } from './components/events/LiveEventView'
 import { DeleteEndpointDialog } from './components/endpoints/DeleteEndpointDialog'
 import { EndpointControls } from './components/endpoints/EndpointControls'
@@ -9,6 +10,7 @@ import { useBridge } from './hooks/useBridge'
 import { useEndpoints } from './hooks/useEndpoints'
 import { useEventDetail, useEvents } from './hooks/useEvents'
 import { buildEventViews } from './lib/eventViews'
+import { replayDisabledReason } from './lib/forwarding'
 import {
   clearPrefs,
   loadBridgeEnabled,
@@ -56,6 +58,8 @@ export default function App() {
   const [bridgeEpoch, setBridgeEpoch] = useState(0)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [removeEventId, setRemoveEventId] = useState<string | null>(null)
+  const [removeEventBusy, setRemoveEventBusy] = useState(false)
   const [createdSecret, setCreatedSecret] = useState<{
     slug: string
     secret: string
@@ -98,6 +102,9 @@ export default function App() {
     mutate,
     isLoading: eventsLoading,
     error: eventsError,
+    hasMore,
+    loadingMore,
+    loadMore,
   } = useEvents(slug)
 
   const stableOnUpdated = useCallback(
@@ -131,7 +138,8 @@ export default function App() {
     void mutate()
   }, [connected, slug, mutate])
 
-  const { detail, loading: detailLoading, reload: reloadDetail } = useEventDetail(selectedEventId)
+  const { detail, loading: detailLoading, error: detailError, reload: reloadDetail } =
+    useEventDetail(selectedEventId)
 
   useEffect(() => {
     if (events.length === 0) {
@@ -156,6 +164,12 @@ export default function App() {
 
   const canReplay =
     Boolean(active?.forward_to?.trim()) && connected && forwarding
+
+  const replayReason = replayDisabledReason({
+    connected,
+    forwarding,
+    hasForwardTo: Boolean(active?.forward_to?.trim()),
+  })
 
   function clearAction() {
     setActionMessage(null)
@@ -296,6 +310,17 @@ export default function App() {
     }
   }
 
+  async function confirmRemoveEvent() {
+    if (!removeEventId) return
+    setRemoveEventBusy(true)
+    try {
+      await handleRemoveEvent(removeEventId)
+      setRemoveEventId(null)
+    } finally {
+      setRemoveEventBusy(false)
+    }
+  }
+
   return (
     <DashboardLayout
       endpoints={endpoints}
@@ -383,7 +408,9 @@ export default function App() {
             events={eventViews}
             eventsLoading={eventsLoading}
             detailLoading={detailLoading && Boolean(selectedEventId)}
+            detailError={detailError}
             canReplay={canReplay}
+            replayReason={replayReason}
             onSelectEvent={setSelectedEventId}
             selectedId={selectedEventId}
             feedKey={slug}
@@ -391,7 +418,12 @@ export default function App() {
               void handleReplay(id)
             }}
             onRemove={(id) => {
-              void handleRemoveEvent(id)
+              setRemoveEventId(id)
+            }}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            onLoadMore={() => {
+              void loadMore()
             }}
           />
         ) : null}
@@ -421,6 +453,20 @@ export default function App() {
           busy={deleteBusy}
           onConfirm={() => {
             void confirmTopBarDelete()
+          }}
+        />
+      ) : null}
+
+      {removeEventId ? (
+        <DeleteEventDialog
+          open={Boolean(removeEventId)}
+          onOpenChange={(open) => {
+            if (!open) setRemoveEventId(null)
+          }}
+          eventId={removeEventId}
+          busy={removeEventBusy}
+          onConfirm={() => {
+            void confirmRemoveEvent()
           }}
         />
       ) : null}

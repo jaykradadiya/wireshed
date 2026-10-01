@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -17,26 +18,28 @@ const (
 	DefaultWriteTimeout  = 0
 	DefaultIdleTimeout   = 60 * time.Second
 	DefaultShutdownWait  = 15 * time.Second
+	DefaultDBPort        = "5432"
+	DefaultDBSSLMode     = "disable"
 )
 
 type Config struct {
-	DatabaseURL  string
-	HTTPAddr     string
-	AdminAPIKey  string
-	WebOrigin    string
+	DatabaseURL   string
+	HTTPAddr      string
+	AdminAPIKey   string
+	WebOrigin     string
 	PublicBaseURL string
-	MaxBodyBytes int64
-	PGMaxConns   int32
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
-	ShutdownWait time.Duration
+	MaxBodyBytes  int64
+	PGMaxConns    int32
+	ReadTimeout   time.Duration
+	WriteTimeout  time.Duration
+	IdleTimeout   time.Duration
+	ShutdownWait  time.Duration
 }
 
 func Load() (Config, error) {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	dbURL, err := resolveDatabaseURL()
+	if err != nil {
+		return Config{}, err
 	}
 	adminKey := os.Getenv("ADMIN_API_KEY")
 	if adminKey == "" {
@@ -70,6 +73,31 @@ func Load() (Config, error) {
 		cfg.PGMaxConns = int32(n)
 	}
 	return cfg, nil
+}
+
+func resolveDatabaseURL() (string, error) {
+	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
+		return dbURL, nil
+	}
+	host := os.Getenv("DB_HOST")
+	user := os.Getenv("DB_USER")
+	name := os.Getenv("DB_NAME")
+	if host == "" || user == "" || name == "" {
+		return "", fmt.Errorf("DATABASE_URL is required, or set DB_HOST, DB_USER, and DB_NAME")
+	}
+	port := getenv("DB_PORT", DefaultDBPort)
+	password := os.Getenv("DB_PASSWORD")
+	sslmode := getenv("DB_SSLMODE", DefaultDBSSLMode)
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(user, password),
+		Host:   host + ":" + port,
+		Path:   "/" + name,
+	}
+	q := u.Query()
+	q.Set("sslmode", sslmode)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 func getenv(key, fallback string) string {

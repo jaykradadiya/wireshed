@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ForwardingStatus, WebhookEventView } from '../../types'
 import {
+  attemptCapHint,
   displayForwardStatus,
   forwardLooksFailed,
   isInspectOnlyError,
@@ -21,9 +22,13 @@ type Props = {
   selectedId: string | null
   onSelect: (id: string) => void
   canReplay: boolean
+  replayReason: string
   onReplay: (id: string) => void
   onRemove: (id: string) => void
   flashingIds: ReadonlySet<string>
+  hasMore?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
 }
 
 const TICK_MS = 1000
@@ -80,9 +85,13 @@ export function EventFeedTable({
   selectedId,
   onSelect,
   canReplay,
+  replayReason,
   onReplay,
   onRemove,
   flashingIds,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
 }: Props) {
   const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -123,6 +132,15 @@ export function EventFeedTable({
                   ? String(row.status_code)
                   : forwardStatus
               const tone = statusTone(row.status_code, forwardStatus)
+              const capHint = attemptCapHint(
+                row.event.attempt_count,
+                row.event.forwarding_status,
+              )
+              const replayTip = canReplay
+                ? capHint
+                  ? `${replayReason}. ${capHint}`
+                  : replayReason
+                : replayReason
               return (
                 <li key={row.event.id} className="border-b border-border/60">
                   <div
@@ -215,11 +233,7 @@ export function EventFeedTable({
                             Replay
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>
-                          {canReplay
-                            ? 'Resend to forward location'
-                            : 'Requires bridge connected, forwarding on, and forward_to set'}
-                        </TooltipContent>
+                        <TooltipContent>{replayTip}</TooltipContent>
                       </Tooltip>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -243,6 +257,20 @@ export function EventFeedTable({
               )
             })}
           </ul>
+          {hasMore ? (
+            <div className="border-t border-border p-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full"
+                disabled={loadingMore}
+                onClick={() => onLoadMore?.()}
+              >
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </Button>
+            </div>
+          ) : null}
         </ScrollArea>
       )}
     </div>

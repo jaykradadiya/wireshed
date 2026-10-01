@@ -230,30 +230,42 @@ export function EndpointPanel({
           >
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
               {mode === 'settings' ? (
-                <Card size="sm">
-                  <CardHeader>
-                    <CardTitle>Admin API key</CardTitle>
-                    <CardDescription>
-                      <span className="typeset typeset-panel">
-                        Sent as <code>X-Admin-Key</code>. Stored in this browser only.
-                      </span>
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <FieldGroup>
-                      <Field>
-                        <FieldLabel htmlFor="admin-key">Admin API key</FieldLabel>
-                        <Input
-                          id="admin-key"
-                          className="font-mono"
-                          value={keyDraft}
-                          onChange={(e) => setKeyDraft(e.target.value)}
-                          autoFocus
-                        />
-                      </Field>
-                    </FieldGroup>
-                  </CardContent>
-                </Card>
+                <>
+                  <Card size="sm">
+                    <CardHeader>
+                      <CardTitle>Admin API key</CardTitle>
+                      <CardDescription>
+                        <span className="typeset typeset-panel">
+                          Sent as <code>X-Admin-Key</code>. Stored in this browser only.
+                        </span>
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <FieldGroup>
+                        <Field>
+                          <FieldLabel htmlFor="admin-key">Admin API key</FieldLabel>
+                          <Input
+                            id="admin-key"
+                            className="font-mono"
+                            value={keyDraft}
+                            onChange={(e) => setKeyDraft(e.target.value)}
+                            autoFocus
+                          />
+                        </Field>
+                      </FieldGroup>
+                    </CardContent>
+                  </Card>
+                  <Card size="sm">
+                    <CardHeader>
+                      <CardTitle>Retention</CardTitle>
+                      <CardDescription>
+                        <span className="typeset typeset-panel">
+                          Events older than 72 hours are pruned automatically.
+                        </span>
+                      </CardDescription>
+                    </CardHeader>
+                  </Card>
+                </>
               ) : (
                 <Accordion
                   type="multiple"

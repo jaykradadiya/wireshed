@@ -1,15 +1,59 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import useSWR from 'swr'
-import { getEvent, listEvents, deleteEvent, replayEvent, sendTest } from '../lib/api'
+import {
+  EVENT_PAGE_SIZE,
+  getEvent,
+  listEvents,
+  deleteEvent,
+  replayEvent,
+  sendTest,
+} from '../lib/api'
 import type { EventDetail, ForwardingStatus, WebhookEvent } from '../types'
 
 export function useEvents(slug: string | null) {
   const key = slug ? `events:${slug}` : null
+  const [extra, setExtra] = useState<WebhookEvent[]>([])
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const offsetRef = useRef(0)
+
   const { data, error, isLoading, mutate } = useSWR(
     key,
-    () => listEvents(slug as string),
+    async () => {
+      const page = await listEvents(slug as string, {
+        limit: EVENT_PAGE_SIZE,
+        offset: 0,
+      })
+      return page
+    },
     { refreshInterval: 4000 },
   )
+
+  useEffect(() => {
+    setExtra([])
+    offsetRef.current = 0
+  }, [slug])
+
+  useEffect(() => {
+    if (!data) return
+    offsetRef.current = data.length
+    setHasMore(data.length >= EVENT_PAGE_SIZE)
+    setExtra([])
+  }, [data])
+
+  const events = (() => {
+    const base = data ?? []
+    if (extra.length === 0) return base
+    const seen = new Set(base.map((e) => e.id))
+    const merged = [...base]
+    for (const ev of extra) {
+      if (!seen.has(ev.id)) {
+        seen.add(ev.id)
+        merged.push(ev)
+      }
+    }
+    return merged
+  })()
 
   const applyUpdate = useCallback(
     (patch: {
@@ -19,20 +63,18 @@ export function useEvents(slug: string | null) {
       forwarded_at?: string | null
       last_error?: string | null
     }) => {
-      void mutate((current) => {
-        if (!current) return current
-        return current.map((ev) =>
-          ev.id === patch.event_id
-            ? {
-                ...ev,
-                forwarding_status: patch.forwarding_status,
-                attempt_count: patch.attempt_count,
-                forwarded_at: patch.forwarded_at ?? ev.forwarded_at,
-                last_error: patch.last_error ?? ev.last_error,
-              }
-            : ev,
-        )
-      }, false)
+      const patchOne = (ev: WebhookEvent): WebhookEvent =>
+        ev.id === patch.event_id
+          ? {
+              ...ev,
+              forwarding_status: patch.forwarding_status,
+              attempt_count: patch.attempt_count,
+              forwarded_at: patch.forwarded_at ?? ev.forwarded_at,
+              last_error: patch.last_error ?? ev.last_error,
+            }
+          : ev
+      void mutate((current) => (current ? current.map(patchOne) : current), false)
+      setExtra((current) => current.map(patchOne))
     },
     [mutate],
   )
@@ -47,6 +89,32 @@ export function useEvents(slug: string | null) {
     },
     [mutate],
   )
+
+  async function loadMore() {
+    if (!slug || loadingMore || !hasMore) return
+    setLoadingMore(true)
+    try {
+      const page = await listEvents(slug, {
+        limit: EVENT_PAGE_SIZE,
+        offset: offsetRef.current,
+      })
+      offsetRef.current += page.length
+      setHasMore(page.length >= EVENT_PAGE_SIZE)
+      setExtra((current) => {
+        const seen = new Set([...(data ?? []), ...current].map((e) => e.id))
+        const next = [...current]
+        for (const ev of page) {
+          if (!seen.has(ev.id)) {
+            seen.add(ev.id)
+            next.push(ev)
+          }
+        }
+        return next
+      })
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   async function test() {
     if (!slug) {
@@ -68,10 +136,11 @@ export function useEvents(slug: string | null) {
       (current) => (current ? current.filter((ev) => ev.id !== id) : current),
       false,
     )
+    setExtra((current) => current.filter((ev) => ev.id !== id))
   }
 
   return {
-    events: data ?? [],
+    events,
     error,
     isLoading,
     mutate,
@@ -80,6 +149,9 @@ export function useEvents(slug: string | null) {
     test,
     replay,
     remove,
+    hasMore,
+    loadingMore,
+    loadMore,
   }
 }
 

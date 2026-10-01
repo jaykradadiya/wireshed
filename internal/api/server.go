@@ -21,6 +21,7 @@ import (
 const (
 	adminHeaderKey           = "X-Admin-Key"
 	defaultEventPageSize     = 50
+	healthPingTimeout        = 2 * time.Second
 	testPayloadJSON          = `{"event":"payment.succeeded","id":"evt_test_123","amount":4999}`
 	hopByHopHeaderConnection = "Connection"
 )
@@ -57,10 +58,15 @@ type Dispatcher interface {
 	SetConnectHandler(fn bridge.ConnectHandler)
 }
 
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
 type Server struct {
 	endpoints    EndpointStore
 	events       EventStore
 	hub          Dispatcher
+	pinger       Pinger
 	logger       *slog.Logger
 	adminKey     string
 	webOrigin    string
@@ -73,6 +79,7 @@ type Options struct {
 	Endpoints    EndpointStore
 	Events       EventStore
 	Hub          Dispatcher
+	Pinger       Pinger
 	Logger       *slog.Logger
 	AdminKey     string
 	WebOrigin    string
@@ -85,6 +92,7 @@ func NewServer(opts Options) *Server {
 		endpoints:    opts.Endpoints,
 		events:       opts.Events,
 		hub:          opts.Hub,
+		pinger:       opts.Pinger,
 		logger:       opts.Logger,
 		adminKey:     opts.AdminKey,
 		webOrigin:    opts.WebOrigin,
@@ -114,10 +122,21 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /v1/events/{id}", s.admin(s.handleDeleteEvent))
 	s.mux.HandleFunc("POST /v1/events/{id}/replay", s.admin(s.handleReplayEvent))
 	s.mux.HandleFunc("GET /v1/bridge", s.handleBridge)
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if s.pinger != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), healthPingTimeout)
+		defer cancel()
+		if err := s.pinger.Ping(ctx); err != nil {
+			s.logger.Error("healthz database ping failed", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
 }
 
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {

@@ -60,10 +60,18 @@ export async function deleteEndpoint(id: string): Promise<void> {
   }
 }
 
-export async function listEvents(slug: string): Promise<WebhookEvent[]> {
-  const data = await request<{ events: WebhookEvent[] }>(
-    `/v1/endpoints/${encodeURIComponent(slug)}/events`,
-  )
+export const EVENT_PAGE_SIZE = 50
+
+export async function listEvents(
+  slug: string,
+  opts?: { limit?: number; offset?: number },
+): Promise<WebhookEvent[]> {
+  const params = new URLSearchParams()
+  if (opts?.limit != null) params.set('limit', String(opts.limit))
+  if (opts?.offset != null) params.set('offset', String(opts.offset))
+  const qs = params.toString()
+  const path = `/v1/endpoints/${encodeURIComponent(slug)}/events${qs ? `?${qs}` : ''}`
+  const data = await request<{ events: WebhookEvent[] }>(path)
   return data.events
 }
 

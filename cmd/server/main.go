@@ -56,6 +56,7 @@ func main() {
 		Endpoints:    endpointStore,
 		Events:       eventStore,
 		Hub:          hub,
+		Pinger:       pool,
 		Logger:       logger,
 		AdminKey:     cfg.AdminAPIKey,
 		WebOrigin:    cfg.WebOrigin,

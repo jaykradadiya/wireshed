@@ -12,12 +12,17 @@ type Props = {
   events: readonly WebhookEventView[]
   eventsLoading?: boolean
   detailLoading?: boolean
+  detailError?: string | null
   selectedId: string | null
   onSelectEvent: (id: string) => void
   canReplay: boolean
+  replayReason: string
   onReplay: (eventId: string) => void
   onRemove: (eventId: string) => void
   feedKey: string | null
+  hasMore?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
 }
 
 const FLASH_MS = 1800
@@ -30,12 +35,17 @@ export function LiveEventView({
   events,
   eventsLoading,
   detailLoading,
+  detailError,
   selectedId,
   onSelectEvent,
   canReplay,
+  replayReason,
   onReplay,
   onRemove,
   feedKey,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
 }: Props) {
   const [localSelected, setLocalSelected] = useState<string | null>(selectedId)
   const [flashingIds, setFlashingIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -106,9 +116,13 @@ export function LiveEventView({
               selectedId={localSelected}
               onSelect={handleSelect}
               canReplay={canReplay}
+              replayReason={replayReason}
               onReplay={onReplay}
               onRemove={onRemove}
               flashingIds={flashingIds}
+              hasMore={hasMore}
+              loadingMore={loadingMore}
+              onLoadMore={onLoadMore}
             />
           )}
         </ResizablePanel>
@@ -122,7 +136,9 @@ export function LiveEventView({
           <PayloadInspector
             item={selected}
             loading={detailLoading}
+            detailError={detailError}
             canReplay={canReplay}
+            replayReason={replayReason}
             onReplay={() => {
               if (localSelected) onReplay(localSelected)
             }}

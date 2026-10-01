@@ -1,6 +1,11 @@
 import type { ForwardingStatus } from '../types'
 
 export const INGEST_STATUS_CODE = 202
+export const MAX_AUTO_FORWARD_ATTEMPTS = 2
+
+export const INGEST_ACK_TAB_LABEL = 'Ingest ACK'
+export const INGEST_ACK_NOTE =
+  'Synthetic WireShed ingest acknowledgment (HTTP 202). Upstream localhost response is under Delivery.'
 
 export function isInspectOnlyError(error: string | null | undefined): boolean {
   if (!error) return false
@@ -43,4 +48,26 @@ export function forwardLooksFailed(
     return true
   }
   return false
+}
+
+export function autoAttemptsExhausted(attemptCount: number, status: ForwardingStatus): boolean {
+  return attemptCount >= MAX_AUTO_FORWARD_ATTEMPTS && (status === 'FAILED' || status === 'QUEUED')
+}
+
+export function attemptCapHint(attemptCount: number, status: ForwardingStatus): string | null {
+  if (!autoAttemptsExhausted(attemptCount, status)) return null
+  return `Automatic forwards stop after ${MAX_AUTO_FORWARD_ATTEMPTS} attempts. Use Replay to try again.`
+}
+
+export function replayDisabledReason(opts: {
+  connected: boolean
+  forwarding: boolean
+  hasForwardTo: boolean
+}): string {
+  const missing: string[] = []
+  if (!opts.connected) missing.push('bridge connected')
+  if (!opts.forwarding) missing.push('local forwarding on')
+  if (!opts.hasForwardTo) missing.push('forward_to set')
+  if (missing.length === 0) return 'Resend to forward location'
+  return `Requires ${missing.join(', ')}`
 }

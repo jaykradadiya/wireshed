@@ -26,6 +26,7 @@ describe('api client', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -90,5 +91,17 @@ describe('api client', () => {
     await listEvents('demo', { limit: EVENT_PAGE_SIZE, offset: 50 })
     const [path] = fetchMock.mock.calls[0] as [string]
     expect(path).toBe('/v1/endpoints/demo/events?limit=50&offset=50')
+  })
+
+  it('prefixes requests with VITE_API_BASE_URL', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com')
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ endpoints: [] }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await listEndpoints()
+    const [path] = fetchMock.mock.calls[0] as [string]
+    expect(path).toBe('https://api.example.com/v1/endpoints')
   })
 })

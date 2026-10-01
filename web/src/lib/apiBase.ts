@@ -1,0 +1,30 @@
+export function apiBase(): string {
+  const raw = import.meta.env.VITE_API_BASE_URL
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return ''
+  }
+  return raw.trim().replace(/\/+$/, '')
+}
+
+export function apiURL(path: string): string {
+  const base = apiBase()
+  const normalized = path.startsWith('/') ? path : `/${path}`
+  if (!base) {
+    return normalized
+  }
+  return `${base}${normalized}`
+}
+
+export function bridgeWSURL(slug: string, token: string): string {
+  const qs = new URLSearchParams({ slug, token })
+  const path = `/v1/bridge?${qs.toString()}`
+  const base = apiBase()
+  if (!base) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${window.location.host}${path}`
+  }
+  const http = new URL(base)
+  const wsProto = http.protocol === 'https:' ? 'wss:' : 'ws:'
+  const prefix = http.pathname.replace(/\/+$/, '')
+  return `${wsProto}//${http.host}${prefix}${path}`
+}

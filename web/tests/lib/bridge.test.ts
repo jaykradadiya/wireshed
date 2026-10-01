@@ -65,6 +65,7 @@ describe('BridgeClient flows', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -78,6 +79,15 @@ describe('BridgeClient flows', () => {
     expect(MockWebSocket.instances[0]?.url).toContain('/v1/bridge?')
     expect(MockWebSocket.instances[0]?.url).toContain('slug=demo')
     expect(statuses).toContain(true)
+  })
+
+  it('connects WebSocket to VITE_API_BASE_URL host', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com')
+    const client = new BridgeClient('demo', 'tok', {})
+    client.connect()
+    expect(MockWebSocket.instances[0]?.url).toBe(
+      'wss://api.example.com/v1/bridge?slug=demo&token=tok',
+    )
   })
 
   it('acks skip when forwarding disabled', async () => {

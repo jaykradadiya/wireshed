@@ -70,11 +70,15 @@ Also set:
 
 ### Frontend (React dashboard)
 
-The production build (`web/dist`) uses **same-origin relative URLs** (`/v1`, `/h`, `/healthz`, `/v1/bridge`). There are **no `VITE_*` build-time env vars** required when the dashboard is served from the same host as the API (recommended).
+The production build (`web/dist`) uses **same-origin relative URLs** (`/v1`, `/h`, `/healthz`, `/v1/bridge`) by default. Optional build-time env:
+
+| Variable | Purpose |
+| --- | --- |
+| `VITE_API_BASE_URL` | Absolute API origin for split hosting (e.g. `https://api.example.com`). Omit trailing slash. Empty/unset = same-origin relative paths. |
 
 | Concern | How it is configured |
 | --- | --- |
-| API / WebSocket base | Relative to the page origin — reverse-proxy `/`, `/v1`, `/h`, `/healthz` together |
+| API / WebSocket base | Relative to the page origin, or `VITE_API_BASE_URL` when set |
 | Admin key | Entered in Settings; stored in **browser `localStorage`** as `wireshed_admin_key` (not an FE env file) |
 | CORS / WS allowlist | Server `WEB_ORIGIN` must equal the URL users open for the dashboard |
 | Public webhook links | Server `PUBLIC_BASE_URL` (shown in the UI after create/list) |
@@ -103,15 +107,19 @@ ADMIN_API_KEY=<strong-secret>
 
 Build the UI with `cd web && npm ci && npm run build`, then serve `web/dist` behind Caddy/nginx on that host.
 
-**Split FE host (not recommended)** — if the dashboard is on another domain (e.g. Pages/Netlify), you must set server `WEB_ORIGIN` to that FE origin and ensure browsers can reach the API for REST + WebSocket. The current dashboard has no `VITE_API_BASE_URL`; prefer same-origin until that exists.
+**Split FE host** — if the dashboard is on another domain (e.g. Cloudflare Workers), build with `VITE_API_BASE_URL` pointing at the API origin, set server `WEB_ORIGIN` to the FE origin, and set `PUBLIC_BASE_URL` to the API public URL. Browsers must be able to reach the API for REST + WebSocket (CORS).
+
+```bash
+cd web && VITE_API_BASE_URL=https://api.example.com npm run build
+```
 
 **Cloudflare Workers (frontend)** — assets-only Worker (`web/wrangler.jsonc`, Worker name `wireshed`) serves the Vite SPA from `web/dist`. Deploy with:
 
 ```bash
-cd web && npm ci && npm run deploy
+cd web && npm ci && VITE_API_BASE_URL=https://api.example.com npm run deploy
 ```
 
-Attach a custom domain in the Cloudflare dashboard. For split hosting, set server `WEB_ORIGIN` to the Workers origin and ensure browsers can reach the API for REST + WebSocket (same caveats as above). Web Analytics uses the beacon in `web/index.html`.
+Attach a custom domain in the Cloudflare dashboard. Set server `WEB_ORIGIN` to the Workers origin. Web Analytics uses the beacon in `web/index.html`.
 
 ### Database (Compose / managed)
 

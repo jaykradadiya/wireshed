@@ -1,4 +1,5 @@
 import type { Endpoint, EventDetail, WebhookEvent } from '../types'
+import { apiURL } from './apiBase'
 
 const ADMIN_KEY_STORAGE = 'wireshed_admin_key'
 
@@ -16,7 +17,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  const res = await fetch(path, { ...init, headers })
+  const res = await fetch(apiURL(path), { ...init, headers })
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || res.statusText)
@@ -53,7 +54,7 @@ export async function patchEndpoint(
 export async function deleteEndpoint(id: string): Promise<void> {
   const headers = new Headers()
   headers.set('X-Admin-Key', getAdminKey())
-  const res = await fetch(`/v1/endpoints/${id}`, { method: 'DELETE', headers })
+  const res = await fetch(apiURL(`/v1/endpoints/${id}`), { method: 'DELETE', headers })
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || res.statusText)
@@ -86,7 +87,7 @@ export async function replayEvent(id: string): Promise<{ event_id: string; statu
 export async function deleteEvent(id: string): Promise<void> {
   const headers = new Headers()
   headers.set('X-Admin-Key', getAdminKey())
-  const res = await fetch(`/v1/events/${id}`, { method: 'DELETE', headers })
+  const res = await fetch(apiURL(`/v1/events/${id}`), { method: 'DELETE', headers })
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || res.statusText)

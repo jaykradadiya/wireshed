@@ -1,4 +1,5 @@
 import type { AckFrame, BridgeFrame, DispatchFrame } from '../types'
+import { bridgeWSURL } from './apiBase'
 
 export type BridgeHandlers = {
   onDispatch?: (frame: DispatchFrame) => void
@@ -21,13 +22,6 @@ const SKIP_FORWARD_HEADERS = new Set([
   'origin',
   'referer',
 ])
-
-function wsURL(slug: string, token: string): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = window.location.host
-  const qs = new URLSearchParams({ slug, token })
-  return `${proto}//${host}/v1/bridge?${qs.toString()}`
-}
 
 function resolveForwardURL(forwardTo: string): string {
   try {
@@ -70,7 +64,7 @@ export class BridgeClient {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return
     }
-    const ws = new WebSocket(wsURL(this.slug, this.token))
+    const ws = new WebSocket(bridgeWSURL(this.slug, this.token))
     this.ws = ws
     ws.onopen = () => this.handlers.onStatus?.(true)
     ws.onclose = () => this.handlers.onStatus?.(false)

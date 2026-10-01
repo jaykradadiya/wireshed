@@ -1,0 +1,264 @@
+package bridge
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+)
+
+const (
+	OutboundBufferSize = 256
+	PingInterval       = 30 * time.Second
+	PongWait           = 10 * time.Second
+	WriteWait          = 10 * time.Second
+	FrameTypeDispatch  = "event:dispatch"
+	FrameTypeAck       = "event:ack"
+	FrameTypeUpdated   = "event:updated"
+)
+
+type DispatchEvent struct {
+	Type        string            `json:"type"`
+	EventID     uuid.UUID         `json:"event_id"`
+	Method      string            `json:"method"`
+	Path        string            `json:"path"`
+	Headers     map[string]string `json:"headers"`
+	QueryParams map[string]string `json:"query_params"`
+	RawBody     string            `json:"raw_body"`
+	ForwardTo   string            `json:"forward_to"`
+}
+
+type AckFrame struct {
+	Type       string            `json:"type"`
+	EventID    uuid.UUID         `json:"event_id"`
+	StatusCode int               `json:"status_code"`
+	Headers    map[string]string `json:"headers"`
+	Body       string            `json:"body"`
+	DurationMs int               `json:"duration_ms"`
+	Error      string            `json:"error"`
+}
+
+type UpdatedFrame struct {
+	Type             string     `json:"type"`
+	EventID          uuid.UUID  `json:"event_id"`
+	ForwardingStatus string     `json:"forwarding_status"`
+	AttemptCount     int        `json:"attempt_count"`
+	ForwardedAt      *time.Time `json:"forwarded_at,omitempty"`
+	LastError        *string    `json:"last_error,omitempty"`
+}
+
+type AckHandler func(ack AckFrame, forwardTo string)
+
+type ConnectHandler func(slug string)
+
+type Client struct {
+	hub       *Hub
+	conn      *websocket.Conn
+	slug      string
+	forwardTo string
+	send      chan []byte
+}
+
+type Hub struct {
+	mu        sync.RWMutex
+	clients   map[string]map[*Client]struct{}
+	upgrader  websocket.Upgrader
+	logger    *slog.Logger
+	onAck     AckHandler
+	onConnect ConnectHandler
+}
+
+func NewHub(logger *slog.Logger, allowedOrigin string) *Hub {
+	return &Hub{
+		clients: make(map[string]map[*Client]struct{}),
+		logger:  logger,
+		upgrader: websocket.Upgrader{
+			ReadBufferSize:  1024,
+			WriteBufferSize: 1024,
+			CheckOrigin: func(r *http.Request) bool {
+				origin := r.Header.Get("Origin")
+				if origin == "" || allowedOrigin == "" {
+					return true
+				}
+				return origin == allowedOrigin
+			},
+		},
+	}
+}
+
+func (h *Hub) SetAckHandler(fn AckHandler) {
+	h.onAck = fn
+}
+
+func (h *Hub) SetConnectHandler(fn ConnectHandler) {
+	h.onConnect = fn
+}
+
+func (h *Hub) HasClients(slug string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients[slug]) > 0
+}
+
+func (h *Hub) DispatchToSlug(slug string, ev DispatchEvent) int {
+	ev.Type = FrameTypeDispatch
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		h.logger.Error("failed to marshal dispatch", "error", err)
+		return 0
+	}
+	h.mu.RLock()
+	clients := make([]*Client, 0, len(h.clients[slug]))
+	for c := range h.clients[slug] {
+		clients = append(clients, c)
+	}
+	h.mu.RUnlock()
+	sent := 0
+	for _, c := range clients {
+		select {
+		case c.send <- payload:
+			sent++
+		default:
+			h.logger.Warn("dropping slow bridge client", "slug", c.slug)
+			h.unregister(c)
+		}
+	}
+	return sent
+}
+
+func (h *Hub) BroadcastUpdated(slug string, frame UpdatedFrame) {
+	frame.Type = FrameTypeUpdated
+	payload, err := json.Marshal(frame)
+	if err != nil {
+		h.logger.Error("failed to marshal updated frame", "error", err)
+		return
+	}
+	h.mu.RLock()
+	clients := make([]*Client, 0, len(h.clients[slug]))
+	for c := range h.clients[slug] {
+		clients = append(clients, c)
+	}
+	h.mu.RUnlock()
+	for _, c := range clients {
+		select {
+		case c.send <- payload:
+		default:
+			h.unregister(c)
+		}
+	}
+}
+
+func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request, slug, forwardTo string) {
+	conn, err := h.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		h.logger.Error("failed to upgrade websocket", "error", err)
+		return
+	}
+	client := &Client{
+		hub:       h,
+		conn:      conn,
+		slug:      slug,
+		forwardTo: forwardTo,
+		send:      make(chan []byte, OutboundBufferSize),
+	}
+	h.register(client)
+	if h.onConnect != nil {
+		go h.onConnect(slug)
+	}
+	go client.writePump()
+	client.readPump()
+}
+
+func (h *Hub) CloseAll() {
+	h.mu.Lock()
+	clients := make([]*Client, 0)
+	for _, set := range h.clients {
+		for c := range set {
+			clients = append(clients, c)
+		}
+	}
+	h.clients = make(map[string]map[*Client]struct{})
+	h.mu.Unlock()
+	for _, c := range clients {
+		_ = c.conn.Close()
+	}
+}
+
+func (h *Hub) register(c *Client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.clients[c.slug] == nil {
+		h.clients[c.slug] = make(map[*Client]struct{})
+	}
+	h.clients[c.slug][c] = struct{}{}
+}
+
+func (h *Hub) unregister(c *Client) {
+	h.mu.Lock()
+	if set, ok := h.clients[c.slug]; ok {
+		if _, exists := set[c]; exists {
+			delete(set, c)
+			close(c.send)
+		}
+		if len(set) == 0 {
+			delete(h.clients, c.slug)
+		}
+	}
+	h.mu.Unlock()
+	_ = c.conn.Close()
+}
+
+func (c *Client) readPump() {
+	defer c.hub.unregister(c)
+	c.conn.SetReadLimit(1 << 20)
+	_ = c.conn.SetReadDeadline(time.Now().Add(PingInterval + PongWait))
+	c.conn.SetPongHandler(func(string) error {
+		return c.conn.SetReadDeadline(time.Now().Add(PingInterval + PongWait))
+	})
+	for {
+		_, data, err := c.conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var ack AckFrame
+		if err := json.Unmarshal(data, &ack); err != nil {
+			continue
+		}
+		if ack.Type != FrameTypeAck {
+			continue
+		}
+		if c.hub.onAck != nil {
+			c.hub.onAck(ack, c.forwardTo)
+		}
+	}
+}
+
+func (c *Client) writePump() {
+	ticker := time.NewTicker(PingInterval)
+	defer func() {
+		ticker.Stop()
+		_ = c.conn.Close()
+	}()
+	for {
+		select {
+		case msg, ok := <-c.send:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(WriteWait))
+			if !ok {
+				_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				return
+			}
+			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(WriteWait))
+			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
+	}
+}

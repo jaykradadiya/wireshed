@@ -1,0 +1,80 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+const (
+	DefaultHTTPAddr      = ":8080"
+	DefaultMaxBodyBytes  = 5 << 20
+	DefaultPGMaxConns    = int32(20)
+	DefaultWebOrigin     = "http://localhost:5173"
+	DefaultPublicBaseURL = "http://localhost:8080"
+	DefaultReadTimeout   = 15 * time.Second
+	DefaultWriteTimeout  = 0
+	DefaultIdleTimeout   = 60 * time.Second
+	DefaultShutdownWait  = 15 * time.Second
+)
+
+type Config struct {
+	DatabaseURL  string
+	HTTPAddr     string
+	AdminAPIKey  string
+	WebOrigin    string
+	PublicBaseURL string
+	MaxBodyBytes int64
+	PGMaxConns   int32
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	ShutdownWait time.Duration
+}
+
+func Load() (Config, error) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	adminKey := os.Getenv("ADMIN_API_KEY")
+	if adminKey == "" {
+		return Config{}, fmt.Errorf("ADMIN_API_KEY is required")
+	}
+	cfg := Config{
+		DatabaseURL:   dbURL,
+		HTTPAddr:      getenv("HTTP_ADDR", DefaultHTTPAddr),
+		AdminAPIKey:   adminKey,
+		WebOrigin:     getenv("WEB_ORIGIN", DefaultWebOrigin),
+		PublicBaseURL: getenv("PUBLIC_BASE_URL", DefaultPublicBaseURL),
+		MaxBodyBytes:  DefaultMaxBodyBytes,
+		PGMaxConns:    DefaultPGMaxConns,
+		ReadTimeout:   DefaultReadTimeout,
+		WriteTimeout:  DefaultWriteTimeout,
+		IdleTimeout:   DefaultIdleTimeout,
+		ShutdownWait:  DefaultShutdownWait,
+	}
+	if v := os.Getenv("MAX_BODY_BYTES"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("failed to parse MAX_BODY_BYTES: %w", err)
+		}
+		cfg.MaxBodyBytes = n
+	}
+	if v := os.Getenv("PG_MAX_CONNS"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil {
+			return Config{}, fmt.Errorf("failed to parse PG_MAX_CONNS: %w", err)
+		}
+		cfg.PGMaxConns = int32(n)
+	}
+	return cfg, nil
+}
+
+func getenv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}

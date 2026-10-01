@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -105,4 +106,24 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func NormalizeOrigin(origin string) string {
+	return strings.TrimRight(strings.TrimSpace(origin), "/")
+}
+
+func OriginAllowed(allowedCSV, requestOrigin string) bool {
+	if allowedCSV == "*" {
+		return true
+	}
+	req := NormalizeOrigin(requestOrigin)
+	if req == "" {
+		return false
+	}
+	for _, part := range strings.Split(allowedCSV, ",") {
+		if NormalizeOrigin(part) == req {
+			return true
+		}
+	}
+	return false
 }

@@ -78,6 +78,11 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWithOrigin(t, "http://localhost:5173")
+}
+
+func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
+	t.Helper()
 	pool := testutil.Open(t)
 	testutil.Reset(t, pool)
 	hub := &fakeHub{}
@@ -90,7 +95,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Pinger:       pool,
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		AdminKey:     testAdminKey,
-		WebOrigin:    "http://localhost:5173",
+		WebOrigin:    webOrigin,
 		PublicBase:   "http://localhost:8080",
 		MaxBodyBytes: 1 << 20,
 	})

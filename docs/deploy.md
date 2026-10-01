@@ -62,7 +62,7 @@ Also set:
 | Variable | Purpose |
 | --- | --- |
 | `HTTP_ADDR` | Listen address (default `:8080`) |
-| `WEB_ORIGIN` | Allowed browser origin for CORS / WS — **must match the dashboard origin** (e.g. `https://hooks.example.com` or `http://localhost:5173` in local Vite) |
+| `WEB_ORIGIN` | Allowed browser origin(s) for CORS / WS — comma-separated OK (e.g. `http://localhost:5173,https://wireshed.jayradadiya.workers.dev`). Must include the dashboard origin users open |
 | `PUBLIC_BASE_URL` | Public base used in endpoint URLs shown in the UI (e.g. `https://hooks.example.com`) |
 | `MAX_BODY_BYTES` | Optional ingest body cap |
 | `PG_MAX_CONNS` | Optional pool size |
@@ -92,7 +92,7 @@ cd web && npm install && npm run dev
 Vite listens on `http://localhost:5173` and proxies `/v1`, `/h`, `/healthz` to `:8080`. Set on the **server**:
 
 ```env
-WEB_ORIGIN=http://localhost:5173
+WEB_ORIGIN=http://localhost:5173,https://wireshed.jayradadiya.workers.dev
 PUBLIC_BASE_URL=http://localhost:8080
 ADMIN_API_KEY=dev-admin-key
 ```

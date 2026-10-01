@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wireshed/wireshed/internal/bridge"
+	"github.com/wireshed/wireshed/internal/config"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
 )
@@ -152,8 +153,9 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == s.webOrigin || s.webOrigin == "*" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
+		if config.OriginAllowed(s.webOrigin, origin) {
+			w.Header().Set("Access-Control-Allow-Origin", config.NormalizeOrigin(origin))
+			w.Header().Set("Vary", "Origin")
 			reqHeaders := r.Header.Get("Access-Control-Request-Headers")
 			if reqHeaders != "" {
 				w.Header().Set("Access-Control-Allow-Headers", reqHeaders)

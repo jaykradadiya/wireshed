@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/wireshed/wireshed/internal/config"
 )
 
 const (
@@ -84,7 +85,7 @@ func NewHub(logger *slog.Logger, allowedOrigin string) *Hub {
 				if origin == "" || allowedOrigin == "" {
 					return true
 				}
-				return origin == allowedOrigin
+				return config.OriginAllowed(allowedOrigin, origin)
 			},
 		},
 	}

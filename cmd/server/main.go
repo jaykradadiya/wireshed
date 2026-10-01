@@ -11,12 +11,16 @@ import (
 	"time"
 
 	"github.com/wireshed/wireshed/internal/api"
+	"github.com/wireshed/wireshed/internal/auth"
 	"github.com/wireshed/wireshed/internal/bridge"
 	"github.com/wireshed/wireshed/internal/config"
 	"github.com/wireshed/wireshed/internal/database"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/internal/metrics"
+	"github.com/wireshed/wireshed/internal/organization"
 	"github.com/wireshed/wireshed/internal/retention"
+	"github.com/wireshed/wireshed/internal/system"
 )
 
 func main() {
@@ -51,21 +55,31 @@ func main() {
 
 	endpointStore := endpoint.NewStore(pool)
 	eventStore := event.NewStore(pool)
+	authStore := auth.NewStore(pool, cfg.AdminAPIKey)
+	systemStore := system.NewStore(pool)
+	organizationStore := organization.NewStore(pool)
 	hub := bridge.NewHub(logger, cfg.WebOrigin)
+	metricsCollector := metrics.NewCollector(pool, hub.ConnectionCount)
+
 	serverAPI := api.NewServer(api.Options{
-		Endpoints:    endpointStore,
-		Events:       eventStore,
-		Hub:          hub,
-		Pinger:       pool,
-		Logger:       logger,
-		AdminKey:     cfg.AdminAPIKey,
-		WebOrigin:    cfg.WebOrigin,
-		PublicBase:   cfg.PublicBaseURL,
-		MaxBodyBytes: cfg.MaxBodyBytes,
+		Endpoints:     endpointStore,
+		Events:        eventStore,
+		Users:         authStore,
+		System:        systemStore,
+		Metrics:       metricsCollector,
+		Organizations: organizationStore,
+		Hub:           hub,
+		Pinger:        pool,
+		Logger:        logger,
+		AdminKey:      cfg.AdminAPIKey,
+		WebOrigin:     cfg.WebOrigin,
+		PublicBase:    cfg.PublicBaseURL,
+		MaxBodyBytes:  cfg.MaxBodyBytes,
 	})
 
-	pruner := retention.New(eventStore, logger)
+	pruner := retention.New(eventStore, systemStore, metricsCollector, logger)
 	go pruner.Run(ctx)
+	go serverAPI.RunDeliveryScheduler(ctx)
 
 	httpServer := &http.Server{
 		Addr:         cfg.HTTPAddr,

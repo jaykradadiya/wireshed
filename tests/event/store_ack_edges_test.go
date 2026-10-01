@@ -78,8 +78,8 @@ func TestRecordAckSuccessAndHTTPFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("http fail ack: %v", err)
 	}
-	if failed.ForwardingStatus != event.StatusFailed {
-		t.Fatalf("HTTP 500 with response want FAILED (terminalSkip path), got %s", failed.ForwardingStatus)
+	if failed.ForwardingStatus != event.StatusRetryScheduled {
+		t.Fatalf("HTTP 500 want RETRY_SCHEDULED (retryable, under attempt cap), got %s", failed.ForwardingStatus)
 	}
 }
 

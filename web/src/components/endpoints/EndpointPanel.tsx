@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { RefreshCwIcon } from 'lucide-react'
-import type { Endpoint } from '../../types'
+import type { Endpoint, User } from '../../types'
 import { generateUniqueEndpointName } from '../../lib/memorableNames'
+import { getDeviceID } from '../../lib/auth'
+import { CopyButton } from '../ui/CopyButton'
 import {
   Accordion,
   AccordionContent,
@@ -55,6 +57,7 @@ type Props = {
   mode: Mode
   endpoint: Endpoint | null
   endpoints?: readonly Endpoint[]
+  user?: User | null
   bridgeToken: string
   adminKey: string
   loading?: boolean
@@ -64,11 +67,17 @@ type Props = {
     forward_to: string
     bridgeToken: string
     is_active: boolean
+    visibility?: 'public' | 'private'
+    custom_response_code?: number
+    custom_response_body?: string
   }) => Promise<void>
   onCreate: (input: {
     name: string
     slug?: string
     forward_to: string
+    visibility?: 'public' | 'private'
+    custom_response_code?: number
+    custom_response_body?: string
   }) => Promise<void>
   onSaveAdminKey: (key: string) => void
 }
@@ -89,6 +98,7 @@ export function EndpointPanel({
   mode,
   endpoint,
   endpoints = [],
+  user = null,
   bridgeToken,
   adminKey,
   loading = false,
@@ -104,6 +114,7 @@ export function EndpointPanel({
   const [forwardTo, setForwardTo] = useState('')
   const [token, setToken] = useState('')
   const [isActive, setIsActive] = useState(true)
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public')
   const [keyDraft, setKeyDraft] = useState(adminKey)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -124,6 +135,7 @@ export function EndpointPanel({
       setForwardTo(endpoint.forward_to)
       setToken(bridgeToken)
       setIsActive(endpoint.is_active)
+      setVisibility(endpoint.visibility || 'public')
       return
     }
     if (mode === 'new') {
@@ -132,8 +144,9 @@ export function EndpointPanel({
       setForwardTo('')
       setToken('')
       setIsActive(true)
+      setVisibility('public')
     }
-  }, [mode, endpoint, bridgeToken, adminKey])
+  }, [mode, endpoint, bridgeToken, adminKey, user])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -163,17 +176,20 @@ export function EndpointPanel({
     }
     setBusy(true)
     try {
+      const effectiveVisibility = !user ? 'public' : visibility
       if (mode === 'edit') {
         await onSaveEdit({
           name: name.trim(),
           forward_to: forwardTo.trim(),
           bridgeToken: token.trim(),
           is_active: isActive,
+          visibility: effectiveVisibility,
         })
       } else {
         await onCreate({
           name: name.trim(),
           forward_to: forwardTo.trim(),
+          visibility: effectiveVisibility,
         })
       }
       onClose()
@@ -233,10 +249,39 @@ export function EndpointPanel({
                 <>
                   <Card size="sm">
                     <CardHeader>
-                      <CardTitle>Admin API key</CardTitle>
+                      <CardTitle>Device Identity</CardTitle>
                       <CardDescription>
                         <span className="typeset typeset-panel">
-                          Sent as <code>X-Admin-Key</code>. Stored in this browser only.
+                          Sent as <code>X-Device-ID</code>. Connects anonymous endpoints to this browser.
+                        </span>
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <FieldGroup>
+                        <Field>
+                          <FieldLabel htmlFor="device-id">Device ID</FieldLabel>
+                          <div className="flex gap-2">
+                            <Input
+                              id="device-id"
+                              className="font-mono text-xs"
+                              value={getDeviceID()}
+                              readOnly
+                            />
+                            <CopyButton value={getDeviceID()} />
+                          </div>
+                          <FieldDescription>
+                            Sign in to claim endpoints from this device into a permanent user account.
+                          </FieldDescription>
+                        </Field>
+                      </FieldGroup>
+                    </CardContent>
+                  </Card>
+                  <Card size="sm">
+                    <CardHeader>
+                      <CardTitle>Master API key (Optional)</CardTitle>
+                      <CardDescription>
+                        <span className="typeset typeset-panel">
+                          Sent as <code>X-Admin-Key</code>. Used for backend CLI automations and scripts.
                         </span>
                       </CardDescription>
                     </CardHeader>
@@ -246,10 +291,10 @@ export function EndpointPanel({
                           <FieldLabel htmlFor="admin-key">Admin API key</FieldLabel>
                           <Input
                             id="admin-key"
-                            className="font-mono"
+                            className="font-mono text-xs"
                             value={keyDraft}
                             onChange={(e) => setKeyDraft(e.target.value)}
-                            autoFocus
+                            placeholder="Optional master admin key"
                           />
                         </Field>
                       </FieldGroup>
@@ -328,7 +373,7 @@ export function EndpointPanel({
                               <FieldDescription>
                                 {mode === 'edit'
                                   ? 'Slug is fixed after create.'
-                                  : 'Server assigns a random hex slug (e.g. a0bf69bd18).'}
+                                  : 'Server automatically assigns a secure, unique URL-safe slug.'}
                               </FieldDescription>
                             </Field>
                             {mode === 'edit' ? (
@@ -451,6 +496,50 @@ export function EndpointPanel({
                                 </p>
                               </div>
                             )}
+                          </FieldGroup>
+                        </CardContent>
+                      </Card>
+                    </AccordionContent>
+                  </AccordionItem>
+
+                  <AccordionItem value="governance">
+                    <AccordionTrigger>Access & Visibility</AccordionTrigger>
+                    <AccordionContent>
+                      <Card size="sm" className="border-0 shadow-none ring-0">
+                        <CardHeader className="px-0 pt-0">
+                          <CardDescription>
+                            <span className="typeset typeset-panel">
+                              Configure endpoint visibility and access permissions.
+                            </span>
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent className="px-0 pb-0">
+                          <FieldGroup>
+                            <Field>
+                              <FieldLabel htmlFor="ep-visibility">Visibility</FieldLabel>
+                              <Select
+                                value={!user ? 'public' : visibility}
+                                onValueChange={(val) => {
+                                  if (user) setVisibility(val as 'public' | 'private')
+                                }}
+                                disabled={!user}
+                              >
+                                <SelectTrigger id="ep-visibility" className="w-full">
+                                  <SelectValue placeholder="Visibility" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="public">Public (Open access)</SelectItem>
+                                  <SelectItem value="private" disabled={!user}>
+                                    Private (Requires Sign In)
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <FieldDescription>
+                                {!user
+                                  ? 'Sign in to create private webhooks. Unauthenticated endpoints are always public.'
+                                  : 'Private endpoints require an endpoint token or owner authentication.'}
+                              </FieldDescription>
+                            </Field>
                           </FieldGroup>
                         </CardContent>
                       </Card>

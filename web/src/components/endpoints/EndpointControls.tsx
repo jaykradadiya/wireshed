@@ -1,3 +1,4 @@
+import { Share2Icon } from 'lucide-react'
 import { CorsRequirements } from '../CorsRequirements'
 import { CopyButton } from '../ui/CopyButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -13,6 +14,10 @@ type Props = {
   bridgeEnabled: boolean
   forwarding: boolean
   hasBridgeToken: boolean
+  isMutable?: boolean
+  visibility?: 'public' | 'private'
+  secretKey?: string
+  slug?: string
   sendTestDisabled?: boolean
   onBridgeEnabledChange: (value: boolean) => void
   onForwardingChange: (value: boolean) => void
@@ -28,6 +33,10 @@ export function EndpointControls({
   bridgeEnabled,
   forwarding,
   hasBridgeToken,
+  isMutable = true,
+  visibility = 'public',
+  secretKey,
+  slug,
   sendTestDisabled,
   onBridgeEnabledChange,
   onForwardingChange,
@@ -36,17 +45,50 @@ export function EndpointControls({
   actionError,
 }: Props) {
   const hasForwardTo = Boolean(forwardTo.trim())
+  const shareUrl =
+    typeof window !== 'undefined' && slug
+      ? secretKey
+        ? `${window.location.origin}/#/e/${slug}#token=${secretKey}`
+        : `${window.location.origin}/#/e/${slug}`
+      : ''
 
   return (
     <div className="shrink-0 border-b border-border bg-card px-4 py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Endpoint
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Endpoint
+            </span>
+            <Badge
+              variant={visibility === 'private' ? 'destructive' : 'outline'}
+              className="text-[10px] uppercase h-4 px-1 font-mono"
+            >
+              {visibility === 'private'
+                ? '🔒 Private'
+                : isMutable
+                  ? '🌐 Public'
+                  : '🌐 Public (View Only)'}
+            </Badge>
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <code className="truncate font-mono text-sm text-emerald-700">{publicUrl}</code>
             <CopyButton value={publicUrl} />
+            {shareUrl ? (
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigator.clipboard.writeText(shareUrl)}
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  title="Copy cross-device share link"
+                >
+                  <Share2Icon className="size-3" />
+                  Share Link
+                </Button>
+              </div>
+            ) : null}
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
             <span className="shrink-0 uppercase tracking-wide">Forward to</span>
@@ -101,27 +143,25 @@ export function EndpointControls({
         </div>
         <Button
           type="button"
+          variant="outline"
           size="sm"
-          className="ml-auto bg-emerald-600 text-white hover:bg-emerald-700"
-          onClick={onSendTest}
           disabled={sendTestDisabled}
+          onClick={onSendTest}
         >
-          Send Test
+          Send test event
         </Button>
       </div>
 
-      {forwarding ? <CorsRequirements /> : null}
+      {forwarding ? (
+        <div className="mt-3">
+          <CorsRequirements />
+        </div>
+      ) : null}
 
-      {actionError ? (
-        <Alert variant="destructive" className="mt-2">
-          <AlertDescription>{actionError}</AlertDescription>
-        </Alert>
+      {actionMessage ? (
+        <p className="mt-2 text-xs text-muted-foreground">{actionMessage}</p>
       ) : null}
-      {!actionError && actionMessage ? (
-        <Alert className="mt-2">
-          <AlertDescription>{actionMessage}</AlertDescription>
-        </Alert>
-      ) : null}
+      {actionError ? <p className="mt-2 text-xs text-destructive">{actionError}</p> : null}
     </div>
   )
 }

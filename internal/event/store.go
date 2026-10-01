@@ -14,11 +14,13 @@ import (
 )
 
 const (
-	StatusReceived   = "RECEIVED"
-	StatusForwarding = "FORWARDING"
-	StatusForwarded  = "FORWARDED"
-	StatusFailed     = "FAILED"
-	StatusQueued     = "QUEUED"
+	StatusReceived       = "RECEIVED"
+	StatusForwarding     = "FORWARDING"
+	StatusForwarded      = "FORWARDED"
+	StatusFailed         = "FAILED"
+	StatusQueued         = "QUEUED"
+	StatusRetryScheduled = "RETRY_SCHEDULED"
+	StatusDeadLettered   = "DEAD_LETTERED"
 
 	DefaultReconnectFlushLimit = 50
 	MaxAutoForwardAttempts     = 2
@@ -27,22 +29,61 @@ const (
 
 var ErrNotFound = errors.New("event not found")
 
+const eventColumns = `id, endpoint_id, method, path, headers, query_params, body, raw_body,
+	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
+	       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at`
+
+// prefixColumns qualifies each column in a comma-separated column list with
+// the given table alias, for use in queries (e.g. CTEs) where the bare
+// column list would be ambiguous.
+func prefixColumns(alias, columns string) string {
+	parts := strings.Split(columns, ",")
+	for i, p := range parts {
+		parts[i] = alias + "." + strings.TrimSpace(p)
+	}
+	return strings.Join(parts, ", ")
+}
+
 type Event struct {
-	ID                uuid.UUID       `json:"id"`
-	EndpointID        uuid.UUID       `json:"endpoint_id"`
-	Method            string          `json:"method"`
-	Path              string          `json:"path"`
-	Headers           json.RawMessage `json:"headers"`
-	QueryParams       json.RawMessage `json:"query_params"`
-	Body              json.RawMessage `json:"body,omitempty"`
-	RawBody           string          `json:"raw_body"`
-	ContentType       string          `json:"content_type,omitempty"`
-	IPAddress         string          `json:"ip_address,omitempty"`
-	ReceivedAt        time.Time       `json:"received_at"`
-	ForwardingStatus  string          `json:"forwarding_status"`
-	ForwardedAt       *time.Time      `json:"forwarded_at,omitempty"`
-	AttemptCount      int             `json:"attempt_count"`
-	LastError         *string         `json:"last_error,omitempty"`
+	ID                 uuid.UUID       `json:"id"`
+	EndpointID         uuid.UUID       `json:"endpoint_id"`
+	Method             string          `json:"method"`
+	Path               string          `json:"path"`
+	Headers            json.RawMessage `json:"headers"`
+	QueryParams        json.RawMessage `json:"query_params"`
+	Body               json.RawMessage `json:"body,omitempty"`
+	RawBody            string          `json:"raw_body"`
+	ContentType        string          `json:"content_type,omitempty"`
+	IPAddress          string          `json:"ip_address,omitempty"`
+	ReceivedAt         time.Time       `json:"received_at"`
+	ForwardingStatus   string          `json:"forwarding_status"`
+	ForwardedAt        *time.Time      `json:"forwarded_at,omitempty"`
+	AttemptCount       int             `json:"attempt_count"`
+	LastError          *string         `json:"last_error,omitempty"`
+	NextAttemptAt      *time.Time      `json:"next_attempt_at,omitempty"`
+	DeliveryDeadlineAt *time.Time      `json:"delivery_deadline_at,omitempty"`
+	DeadLetteredAt     *time.Time      `json:"dead_lettered_at,omitempty"`
+}
+
+type TimelineEntry struct {
+	ID        uuid.UUID       `json:"id"`
+	EventID   uuid.UUID       `json:"event_id"`
+	Type      string          `json:"type"`
+	Message   string          `json:"message,omitempty"`
+	Metadata  json.RawMessage `json:"metadata"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+type SearchFilter struct {
+	Status       string
+	EventID      *uuid.UUID
+	Method       string
+	PayloadQuery string
+	From         *time.Time
+	To           *time.Time
+	IPAddress    string
+	Limit        int
+	Offset       int
 }
 
 type Attempt struct {
@@ -58,25 +99,29 @@ type Attempt struct {
 }
 
 type CreateInput struct {
-	ID           uuid.UUID
-	EndpointID   uuid.UUID
-	Method       string
-	Path         string
-	Headers      map[string]string
-	QueryParams  map[string]string
-	RawBody      []byte
-	ContentType  string
-	IPAddress    string
+	ID          uuid.UUID
+	EndpointID  uuid.UUID
+	Method      string
+	Path        string
+	Headers     map[string]string
+	QueryParams map[string]string
+	RawBody     []byte
+	ContentType string
+	IPAddress   string
 }
 
 type AckInput struct {
-	EventID        uuid.UUID
-	EndpointTarget string
-	StatusCode     int
-	Headers        map[string]string
-	Body           string
-	DurationMs     int
-	Error          string
+	EventID                uuid.UUID
+	EndpointTarget         string
+	StatusCode             int
+	Headers                map[string]string
+	Body                   string
+	DurationMs             int
+	Error                  string
+	RetryMaxAttempts       int
+	RetryWindowHours       int
+	RetryInitialDelaySecs  int
+	RetryBackoffMultiplier float64
 }
 
 type Store struct {
@@ -129,41 +174,42 @@ func (s *Store) CreateReceived(ctx context.Context, in CreateInput) (Event, erro
 	if err != nil {
 		return Event{}, fmt.Errorf("failed to insert webhook event: %w", err)
 	}
+	_ = s.appendTimeline(ctx, ev.ID, "received", "Webhook received", nil)
 	return ev, nil
 }
 
 func (s *Store) MarkForwarding(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE webhook_events SET forwarding_status = $2 WHERE id = $1
+		UPDATE webhook_events SET forwarding_status = $2, next_attempt_at = NULL WHERE id = $1
 	`, id, StatusForwarding)
 	if err != nil {
 		return fmt.Errorf("failed to mark forwarding: %w", err)
 	}
-	return nil
+	return s.appendTimeline(ctx, id, "dispatched", "Sent to local receiver", nil)
 }
 
 func (s *Store) MarkQueued(ctx context.Context, id uuid.UUID, lastError string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE webhook_events
-		SET forwarding_status = $2, last_error = $3
+		SET forwarding_status = $2, last_error = $3, next_attempt_at = NOW()
 		WHERE id = $1
 	`, id, StatusQueued, nullIfEmpty(lastError))
 	if err != nil {
 		return fmt.Errorf("failed to mark queued: %w", err)
 	}
-	return nil
+	return s.appendTimeline(ctx, id, "queued", lastError, nil)
 }
 
 func (s *Store) MarkInspectOnly(ctx context.Context, id uuid.UUID, lastError string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE webhook_events
-		SET forwarding_status = $2, last_error = $3, forwarded_at = NULL
+		SET forwarding_status = $2, last_error = $3, forwarded_at = NULL, next_attempt_at = NULL
 		WHERE id = $1
 	`, id, StatusReceived, nullIfEmpty(lastError))
 	if err != nil {
 		return fmt.Errorf("failed to mark inspect-only: %w", err)
 	}
-	return nil
+	return s.appendTimeline(ctx, id, "inspect_only", lastError, nil)
 }
 
 func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
@@ -207,31 +253,66 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 	terminalSkip := in.Error == "local forwarding disabled" ||
 		in.Error == "forward_to not set" ||
 		strings.HasPrefix(in.Error, "forward_to not set")
-	gotHTTPResponse := in.Error == "" && in.StatusCode > 0
 	failed := in.Error != "" || in.StatusCode >= 400 || in.StatusCode == 0
+	outcomeStatus := StatusForwarded
 	if failed {
 		lastErr := in.Error
 		if lastErr == "" {
 			lastErr = fmt.Sprintf("upstream status %d", in.StatusCode)
 		}
-		status := StatusFailed
-		if !terminalSkip && !gotHTTPResponse {
-			status = StatusQueued
+		maxAttempts := in.RetryMaxAttempts
+		if maxAttempts < 1 {
+			maxAttempts = MaxAutoForwardAttempts
+		}
+		windowHours := in.RetryWindowHours
+		if windowHours < 1 {
+			windowHours = 24
+		}
+		delaySeconds := in.RetryInitialDelaySecs
+		if delaySeconds < 1 {
+			delaySeconds = 60
+		}
+		retryable := in.Error != "" || in.StatusCode == 429 || in.StatusCode >= 500
+		status := StatusDeadLettered
+		var nextAttempt any
+		var deadLetteredAt any
+		if terminalSkip {
+			status = StatusFailed
+		} else if retryable {
+			attemptNumber := 1
+			var currentAttempts int
+			if err := tx.QueryRow(ctx, `SELECT attempt_count FROM webhook_events WHERE id = $1 FOR UPDATE`, in.EventID).Scan(&currentAttempts); err != nil {
+				return Event{}, err
+			}
+			attemptNumber = currentAttempts + 1
+			delay := time.Duration(delaySeconds) * time.Second
+			if attemptNumber > 1 && in.RetryBackoffMultiplier > 1 {
+				delay = time.Duration(float64(delay) * in.RetryBackoffMultiplier)
+			}
+			if attemptNumber < maxAttempts {
+				status = StatusRetryScheduled
+				nextAttempt = time.Now().UTC().Add(delay)
+			} else {
+				deadLetteredAt = time.Now().UTC()
+			}
+		} else {
+			deadLetteredAt = time.Now().UTC()
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE webhook_events
-			SET forwarding_status = CASE
-			      WHEN attempt_count + 1 >= $4 THEN $5
-			      ELSE $2
-			    END,
+			SET forwarding_status = $2,
 			    attempt_count = attempt_count + 1,
 			    last_error = $3,
-			    forwarded_at = NULL
+			    forwarded_at = NULL,
+			    next_attempt_at = $4,
+			    delivery_deadline_at = COALESCE(delivery_deadline_at, NOW() + make_interval(hours => $5)),
+			    dead_lettered_at = $6
 			WHERE id = $1
-		`, in.EventID, status, lastErr, MaxAutoForwardAttempts, StatusFailed)
+		`, in.EventID, status, lastErr, nextAttempt, windowHours, deadLetteredAt)
 		if err != nil {
 			return Event{}, fmt.Errorf("failed to mark failed: %w", err)
 		}
+		outcomeStatus = status
 	} else {
 		forwardedAt = &now
 		_, err = tx.Exec(ctx, `
@@ -239,7 +320,8 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 			SET forwarding_status = $2,
 			    attempt_count = attempt_count + 1,
 			    last_error = NULL,
-			    forwarded_at = $3
+			    forwarded_at = $3,
+			    next_attempt_at = NULL
 			WHERE id = $1
 		`, in.EventID, StatusForwarded, forwardedAt)
 		if err != nil {
@@ -249,6 +331,18 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 
 	if err := tx.Commit(ctx); err != nil {
 		return Event{}, fmt.Errorf("failed to commit ack: %w", err)
+	}
+	if failed {
+		message := "Delivery failed"
+		if outcomeStatus == StatusRetryScheduled {
+			message = "Retry scheduled"
+		}
+		if outcomeStatus == StatusDeadLettered {
+			message = "Delivery moved to dead letter"
+		}
+		_ = s.appendTimeline(ctx, in.EventID, strings.ToLower(outcomeStatus), message, nil)
+	} else {
+		_ = s.appendTimeline(ctx, in.EventID, "response", "Local receiver responded", nil)
 	}
 	return s.GetByID(ctx, in.EventID)
 }
@@ -261,12 +355,12 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Event, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
 		       content_type, ip_address, received_at, forwarding_status, forwarded_at,
-		       attempt_count, last_error
+		       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at
 		FROM webhook_events WHERE id = $1
 	`, id).Scan(
 		&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody,
 		&contentType, &ip, &ev.ReceivedAt, &ev.ForwardingStatus, &ev.ForwardedAt,
-		&ev.AttemptCount, &lastErr,
+		&ev.AttemptCount, &lastErr, &ev.NextAttemptAt, &ev.DeliveryDeadlineAt, &ev.DeadLetteredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -290,9 +384,7 @@ func (s *Store) ListByEndpoint(ctx context.Context, endpointID uuid.UUID, limit,
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
-		       content_type, ip_address, received_at, forwarding_status, forwarded_at,
-		       attempt_count, last_error
+		SELECT `+eventColumns+`
 		FROM webhook_events
 		WHERE endpoint_id = $1
 		ORDER BY received_at DESC
@@ -310,21 +402,237 @@ func (s *Store) ListPendingForEndpoint(ctx context.Context, endpointID uuid.UUID
 		limit = DefaultReconnectFlushLimit
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
-		       content_type, ip_address, received_at, forwarding_status, forwarded_at,
-		       attempt_count, last_error
+		SELECT `+eventColumns+`
 		FROM webhook_events
 		WHERE endpoint_id = $1
-		  AND forwarding_status IN ($2, $3, $4)
-		  AND attempt_count < $5
+		  AND forwarding_status IN ($2, $3, $4, $5)
+		  AND (forwarding_status != $3 OR attempt_count < $6)
+		  AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
 		ORDER BY received_at ASC
-		LIMIT $6
-	`, endpointID, StatusQueued, StatusFailed, StatusForwarding, MaxAutoForwardAttempts, limit)
+		LIMIT $7
+	`, endpointID, StatusQueued, StatusFailed, StatusForwarding, StatusRetryScheduled, MaxAutoForwardAttempts, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list pending events: %w", err)
 	}
 	defer rows.Close()
 	return scanEvents(rows)
+}
+
+// ListDue returns events ready for (re)dispatch. For endpoints with
+// strict_ordering enabled, at most one due event is returned per endpoint,
+// and none while an older event for that endpoint is still FORWARDING.
+func (s *Store) ListDue(ctx context.Context, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH candidates AS (
+			SELECT e.*, ep.strict_ordering,
+			       ROW_NUMBER() OVER (PARTITION BY e.endpoint_id ORDER BY e.received_at ASC) AS rn
+			FROM webhook_events e
+			JOIN webhook_endpoints ep ON ep.id = e.endpoint_id
+			WHERE e.forwarding_status IN ($1, $2)
+			  AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= NOW())
+			  AND (e.delivery_deadline_at IS NULL OR e.delivery_deadline_at > NOW())
+		)
+		SELECT `+prefixColumns("c", eventColumns)+`
+		FROM candidates c
+		WHERE (NOT c.strict_ordering OR c.rn = 1)
+		  AND (NOT c.strict_ordering OR NOT EXISTS (
+		        SELECT 1 FROM webhook_events f
+		        WHERE f.endpoint_id = c.endpoint_id
+		          AND f.forwarding_status = $3
+		          AND f.received_at < c.received_at
+		      ))
+		ORDER BY c.received_at ASC LIMIT $4
+	`, StatusQueued, StatusRetryScheduled, StatusForwarding, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list due events: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+// HasOlderInFlight reports whether a strictly-ordered endpoint has any
+// non-terminal event received before the given time, so a fresh webhook can
+// be queued behind it instead of jumping the line.
+func (s *Store) HasOlderInFlight(ctx context.Context, endpointID uuid.UUID, before time.Time) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM webhook_events
+			WHERE endpoint_id = $1
+			  AND received_at < $2
+			  AND forwarding_status IN ($3, $4, $5)
+		)
+	`, endpointID, before, StatusQueued, StatusRetryScheduled, StatusForwarding).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("failed to check for older in-flight events: %w", err)
+	}
+	return exists, nil
+}
+
+// ReclaimStaleForwarding flips events stuck in FORWARDING for longer than
+// olderThan back to QUEUED, so a dead browser tab can't wedge a strictly
+// ordered endpoint (or simply stall non-ordered deliveries) forever.
+func (s *Store) ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) (int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		UPDATE webhook_events
+		SET forwarding_status = $1
+		WHERE forwarding_status = $2
+		  AND received_at < NOW() - $3::interval
+		RETURNING id
+	`, StatusQueued, StatusForwarding, fmt.Sprintf("%d seconds", int(olderThan.Seconds())))
+	if err != nil {
+		return 0, fmt.Errorf("failed to reclaim stale forwarding events: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		_ = s.appendTimeline(ctx, id, "reclaimed", "Stale forwarding attempt reclaimed for redelivery", nil)
+	}
+	return int64(len(ids)), nil
+}
+
+func (s *Store) DeadLetterExpired(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhook_events
+		SET forwarding_status = $1, dead_lettered_at = NOW(), next_attempt_at = NULL,
+		    last_error = COALESCE(last_error, 'delivery retry window expired')
+		WHERE forwarding_status IN ($2, $3)
+		  AND delivery_deadline_at IS NOT NULL AND delivery_deadline_at <= NOW()
+	`, StatusDeadLettered, StatusQueued, StatusRetryScheduled)
+	if err != nil {
+		return 0, fmt.Errorf("failed to dead-letter expired events: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) ListDeadLettered(ctx context.Context, endpointID uuid.UUID, limit, offset int) ([]Event, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+eventColumns+`
+		FROM webhook_events
+		WHERE endpoint_id = $1 AND forwarding_status = $2
+		ORDER BY dead_lettered_at DESC NULLS LAST, received_at DESC
+		LIMIT $3 OFFSET $4
+	`, endpointID, StatusDeadLettered, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list dead-lettered events: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+func (s *Store) CountDeadLettered(ctx context.Context, endpointID uuid.UUID) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM webhook_events WHERE endpoint_id = $1 AND forwarding_status = $2
+	`, endpointID, StatusDeadLettered).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count dead-lettered events: %w", err)
+	}
+	return count, nil
+}
+
+// DiscardDeadLettered transitions dead-lettered events to the terminal FAILED
+// state (never hard-deletes, preserving the forensic payload) and appends a
+// timeline entry for each. When ids is empty, all dead-lettered events for
+// the endpoint are discarded.
+func (s *Store) DiscardDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID) (int64, error) {
+	var rows pgx.Rows
+	var err error
+	if len(ids) == 0 {
+		rows, err = s.pool.Query(ctx, `
+			UPDATE webhook_events SET forwarding_status = $1
+			WHERE endpoint_id = $2 AND forwarding_status = $3
+			RETURNING id
+		`, StatusFailed, endpointID, StatusDeadLettered)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			UPDATE webhook_events SET forwarding_status = $1
+			WHERE endpoint_id = $2 AND forwarding_status = $3 AND id = ANY($4)
+			RETURNING id
+		`, StatusFailed, endpointID, StatusDeadLettered, ids)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to discard dead-lettered events: %w", err)
+	}
+	defer rows.Close()
+	var affected []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		affected = append(affected, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range affected {
+		_ = s.appendTimeline(ctx, id, "discarded", "Dead-lettered event discarded", nil)
+	}
+	return int64(len(affected)), nil
+}
+
+// RequeueDeadLettered resets dead-lettered events back to QUEUED with a fresh
+// attempt count and delivery deadline. When ids is empty, all dead-lettered
+// events for the endpoint are requeued.
+func (s *Store) RequeueDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID, windowHours int) (int64, error) {
+	if windowHours <= 0 {
+		windowHours = 24
+	}
+	var rows pgx.Rows
+	var err error
+	if len(ids) == 0 {
+		rows, err = s.pool.Query(ctx, `
+			UPDATE webhook_events
+			SET forwarding_status = $1, attempt_count = 0, next_attempt_at = NULL,
+			    dead_lettered_at = NULL, delivery_deadline_at = NOW() + make_interval(hours => $4)
+			WHERE endpoint_id = $2 AND forwarding_status = $3
+			RETURNING id
+		`, StatusQueued, endpointID, StatusDeadLettered, windowHours)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			UPDATE webhook_events
+			SET forwarding_status = $1, attempt_count = 0, next_attempt_at = NULL,
+			    dead_lettered_at = NULL, delivery_deadline_at = NOW() + make_interval(hours => $5)
+			WHERE endpoint_id = $2 AND forwarding_status = $3 AND id = ANY($4)
+			RETURNING id
+		`, StatusQueued, endpointID, StatusDeadLettered, ids, windowHours)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to requeue dead-lettered events: %w", err)
+	}
+	defer rows.Close()
+	var affected []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		affected = append(affected, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range affected {
+		_ = s.appendTimeline(ctx, id, "replay_requested", "Dead-lettered event requeued for redelivery", nil)
+	}
+	return int64(len(affected)), nil
 }
 
 func (s *Store) ListAttempts(ctx context.Context, eventID uuid.UUID) ([]Attempt, error) {
@@ -353,12 +661,125 @@ func (s *Store) ListAttempts(ctx context.Context, eventID uuid.UUID) ([]Attempt,
 	return out, rows.Err()
 }
 
+func (s *Store) ListTimeline(ctx context.Context, eventID uuid.UUID) ([]TimelineEntry, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, event_id, type, message, metadata, created_at
+		FROM event_delivery_timeline WHERE event_id = $1 ORDER BY created_at ASC
+	`, eventID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list event timeline: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TimelineEntry, 0)
+	for rows.Next() {
+		var item TimelineEntry
+		if err := rows.Scan(&item.ID, &item.EventID, &item.Type, &item.Message, &item.Metadata, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) appendTimeline(ctx context.Context, eventID uuid.UUID, kind, message string, metadata any) error {
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO event_delivery_timeline (event_id, type, message, metadata) VALUES ($1, $2, $3, $4)`, eventID, kind, nullIfEmpty(message), raw)
+	return err
+}
+
+// SearchByEndpoint is deliberately endpoint-scoped so public/capability access
+// cannot be used to enumerate another endpoint's deliveries.
+func (s *Store) SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filter SearchFilter) ([]Event, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	where := []string{"endpoint_id = $1"}
+	args := []any{endpointID}
+	add := func(sql string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf(sql, len(args)))
+	}
+	if filter.Status != "" {
+		add("forwarding_status = $%d", filter.Status)
+	}
+	if filter.EventID != nil {
+		add("id = $%d", *filter.EventID)
+	}
+	if filter.Method != "" {
+		add("method = $%d", strings.ToUpper(filter.Method))
+	}
+	if filter.PayloadQuery != "" {
+		add("to_tsvector('simple', raw_body) @@ websearch_to_tsquery('simple', $%d)", filter.PayloadQuery)
+	}
+	if filter.From != nil {
+		add("received_at >= $%d", *filter.From)
+	}
+	if filter.To != nil {
+		add("received_at <= $%d", *filter.To)
+	}
+	if filter.IPAddress != "" {
+		add("ip_address = $%d", filter.IPAddress)
+	}
+	args = append(args, limit, max(filter.Offset, 0))
+	query := `SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
+		content_type, ip_address, received_at, forwarding_status, forwarded_at,
+		attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at
+		FROM webhook_events WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(" ORDER BY received_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search events: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
 func (s *Store) DeleteOlderThan(ctx context.Context, age time.Duration) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		DELETE FROM webhook_events WHERE received_at < NOW() - $1::interval
 	`, fmt.Sprintf("%d seconds", int(age.Seconds())))
 	if err != nil {
 		return 0, fmt.Errorf("failed to prune events: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// DeleteExpiredByEffectiveRetention deletes events older than the effective
+// retention window for their endpoint, applying precedence endpoint ->
+// workspace -> globalHours, each clamped to maxHours.
+func (s *Store) DeleteExpiredByEffectiveRetention(ctx context.Context, globalHours, maxHours int) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM webhook_events e
+		USING webhook_endpoints ep
+		LEFT JOIN workspaces w ON w.id = ep.workspace_id
+		WHERE e.endpoint_id = ep.id
+		  AND e.received_at < NOW() - make_interval(hours =>
+		      LEAST(COALESCE(ep.retention_hours, w.retention_hours, $1::int), $2::int)
+		  )
+	`, globalHours, maxHours)
+	if err != nil {
+		return 0, fmt.Errorf("failed to prune events by effective retention: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) EmergencyDeleteOldest(ctx context.Context, batchSize int) (int64, error) {
+	if batchSize <= 0 {
+		batchSize = 1000
+	}
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM webhook_events
+		WHERE id IN (
+			SELECT id FROM webhook_events
+			ORDER BY received_at ASC
+			LIMIT $1
+		)
+	`, batchSize)
+	if err != nil {
+		return 0, fmt.Errorf("failed to emergency delete oldest events: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }
@@ -384,7 +805,7 @@ func scanEvents(rows pgx.Rows) ([]Event, error) {
 		if err := rows.Scan(
 			&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody,
 			&contentType, &ip, &ev.ReceivedAt, &ev.ForwardingStatus, &ev.ForwardedAt,
-			&ev.AttemptCount, &lastErr,
+			&ev.AttemptCount, &lastErr, &ev.NextAttemptAt, &ev.DeliveryDeadlineAt, &ev.DeadLetteredAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan event: %w", err)
 		}

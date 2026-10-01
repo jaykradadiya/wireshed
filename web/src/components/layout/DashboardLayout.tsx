@@ -1,38 +1,80 @@
 import type { ReactNode } from 'react'
-import type { Endpoint } from '../../types'
+import type { Endpoint, User } from '../../types'
+import { isImpersonating, clearAuthToken } from '../../lib/auth'
 import { TopBar } from './TopBar'
 
 type Props = {
   endpoints: readonly Endpoint[]
   activeId: string | null
+  activeEndpoint: Endpoint | null
+  user: User | null
+  canAccessAdmin: boolean
+  isMutable: boolean
   onSelectEndpoint: (id: string) => void
   onEdit: () => void
   onNew: () => void
   onDelete: () => void
+  onQuickOpenSlug: (slug: string) => Promise<boolean>
+  onRemoveShared?: (id: string) => void
   onSettings: () => void
+  onOpenAuth: () => void
+  onOpenAdmin: () => void
   children: ReactNode
 }
 
 export function DashboardLayout({
   endpoints,
   activeId,
+  activeEndpoint,
+  user,
+  canAccessAdmin,
+  isMutable,
   onSelectEndpoint,
   onEdit,
   onNew,
   onDelete,
+  onQuickOpenSlug,
+  onRemoveShared,
   onSettings,
+  onOpenAuth,
+  onOpenAdmin,
   children,
 }: Props) {
+  const impersonating = isImpersonating()
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background font-sans text-sm text-foreground">
+      {impersonating ? (
+        <div className="flex items-center justify-between border-b border-amber-500/40 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-600 dark:text-amber-400">
+          <span>Viewing as impersonated user ({user?.email ?? 'active user'})</span>
+          <button
+            type="button"
+            onClick={() => {
+              clearAuthToken()
+              window.location.reload()
+            }}
+            className="font-medium underline hover:text-amber-500"
+          >
+            Exit Impersonation
+          </button>
+        </div>
+      ) : null}
       <TopBar
         endpoints={endpoints}
         activeId={activeId}
+        activeEndpoint={activeEndpoint}
+        user={user}
+        canAccessAdmin={canAccessAdmin}
+        isMutable={isMutable}
         onSelect={onSelectEndpoint}
         onEdit={onEdit}
         onNew={onNew}
         onDelete={onDelete}
+        onQuickOpenSlug={onQuickOpenSlug}
+        onRemoveShared={onRemoveShared}
         onSettings={onSettings}
+        onOpenAuth={onOpenAuth}
+        onOpenAdmin={onOpenAdmin}
       />
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
     </div>

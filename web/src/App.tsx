@@ -5,12 +5,16 @@ import { LiveEventView } from './components/events/LiveEventView'
 import { DeleteEndpointDialog } from './components/endpoints/DeleteEndpointDialog'
 import { EndpointControls } from './components/endpoints/EndpointControls'
 import { EndpointPanel } from './components/endpoints/EndpointPanel'
+import { AuthModal } from './components/auth/AuthModal'
+import { AdminModal } from './components/admin/AdminModal'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { useBridge } from './hooks/useBridge'
 import { useEndpoints } from './hooks/useEndpoints'
 import { useEventDetail, useEvents } from './hooks/useEvents'
 import { buildEventViews } from './lib/eventViews'
 import { replayDisabledReason } from './lib/forwarding'
+import { getEndpointBySlug, getMe } from './lib/api'
+import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken, saveEndpointToken } from './lib/auth'
 import {
   clearPrefs,
   loadBridgeEnabled,
@@ -31,7 +35,7 @@ import {
 } from './components/ui/empty'
 import { SecretToast } from './components/ui/SecretToast'
 import { Skeleton } from './components/ui/skeleton'
-import type { UpdatedFrame } from './types'
+import type { Endpoint, UpdatedFrame, User } from './types'
 
 type PanelMode = 'edit' | 'new' | 'settings' | null
 
@@ -41,6 +45,7 @@ export default function App() {
     create,
     update,
     remove,
+    mutate: mutateEndpoints,
     isLoading: endpointsLoading,
     error: endpointsError,
     adminKey,
@@ -60,19 +65,122 @@ export default function App() {
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [removeEventId, setRemoveEventId] = useState<string | null>(null)
   const [removeEventBusy, setRemoveEventBusy] = useState(false)
+  const [user, setUser] = useState<User | null>(null)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [sharedEndpoints, setSharedEndpoints] = useState<Endpoint[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('wireshed_shared_endpoints') || '[]') as Endpoint[]
+    } catch {
+      return []
+    }
+  })
   const [createdSecret, setCreatedSecret] = useState<{
     slug: string
     secret: string
     publicUrl: string
   } | null>(null)
 
-  const active = useMemo(() => {
-    if (endpoints.length === 0) return null
-    if (selectedId) {
-      return endpoints.find((ep) => ep.id === selectedId) ?? endpoints[0] ?? null
+  function addSharedEndpoint(ep: Endpoint) {
+    setSharedEndpoints((prev) => {
+      const filtered = prev.filter((item) => item.id !== ep.id && item.slug !== ep.slug)
+      const updated = [ep, ...filtered]
+      localStorage.setItem('wireshed_shared_endpoints', JSON.stringify(updated))
+      return updated
+    })
+    setSelectedId(ep.id)
+  }
+
+  function removeSharedEndpoint(id: string) {
+    setSharedEndpoints((prev) => {
+      const updated = prev.filter((item) => item.id !== id)
+      localStorage.setItem('wireshed_shared_endpoints', JSON.stringify(updated))
+      return updated
+    })
+    if (selectedId === id) {
+      setSelectedId(endpoints[0]?.id ?? null)
     }
-    return endpoints[0] ?? null
-  }, [endpoints, selectedId])
+  }
+
+  async function handleQuickOpenSlug(rawSlug: string): Promise<boolean> {
+    let clean = rawSlug.trim()
+    const tokenMatch = clean.match(/token=([a-zA-Z0-9_-]+)/)
+    const slugMatch =
+      clean.match(/#\/e\/([a-zA-Z0-9_-]+)/) ||
+      clean.match(/\/h\/([a-zA-Z0-9_-]+)/) ||
+      clean.match(/\/e\/([a-zA-Z0-9_-]+)/)
+    if (slugMatch) clean = slugMatch[1]
+
+    if (tokenMatch) {
+      saveEndpointToken(clean, tokenMatch[1])
+      saveToken(clean, tokenMatch[1])
+    }
+
+    try {
+      const res = await getEndpointBySlug(clean)
+      addSharedEndpoint(res.endpoint)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  useEffect(() => {
+    const token = getAuthToken()
+    if (!token) return
+    getMe()
+      .then((res) => {
+        if (res.user) setUser(res.user)
+      })
+      .catch(() => {
+        clearAuthToken()
+        setUser(null)
+      })
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const hash = window.location.hash
+    const tokenMatch = hash.match(/token=([a-zA-Z0-9_-]+)/)
+    const slugMatch =
+      hash.match(/#\/e\/([a-zA-Z0-9_-]+)/) ||
+      window.location.pathname.match(/\/e\/([a-zA-Z0-9_-]+)/)
+    if (slugMatch) {
+      const shareSlug = slugMatch[1]
+      if (tokenMatch) {
+        const shareToken = tokenMatch[1]
+        saveEndpointToken(shareSlug, shareToken)
+        saveToken(shareSlug, shareToken)
+        setBridgeToken(shareToken)
+      }
+      getEndpointBySlug(shareSlug)
+        .then((res) => {
+          addSharedEndpoint(res.endpoint)
+        })
+        .catch(() => {})
+    }
+  }, [])
+
+  const allAvailableEndpoints = useMemo(() => {
+    const map = new Map<string, Endpoint>()
+    for (const ep of endpoints) {
+      map.set(ep.id, ep)
+    }
+    for (const ep of sharedEndpoints) {
+      if (!map.has(ep.id)) {
+        map.set(ep.id, ep)
+      }
+    }
+    return Array.from(map.values())
+  }, [endpoints, sharedEndpoints])
+
+  const active = useMemo(() => {
+    if (allAvailableEndpoints.length === 0) return null
+    if (selectedId) {
+      return allAvailableEndpoints.find((ep) => ep.id === selectedId) ?? allAvailableEndpoints[0] ?? null
+    }
+    return allAvailableEndpoints[0] ?? null
+  }, [allAvailableEndpoints, selectedId])
 
   const slug = active?.slug ?? null
 
@@ -171,13 +279,22 @@ export default function App() {
     hasForwardTo: Boolean(active?.forward_to?.trim()),
   })
 
+  const isMutable = useMemo(() => {
+    if (!active) return false
+    if (user?.role === 'super_admin') return true
+    if (user?.id && active.user_id && user.id === active.user_id) return true
+    if (!active.user_id && active.device_id && active.device_id === getDeviceID()) return true
+    if (getEndpointToken(active.slug)) return true
+    return false
+  }, [active, user])
+
   function clearAction() {
     setActionMessage(null)
     setActionError(null)
   }
 
   function handleSelectEndpoint(id: string) {
-    const ep = endpoints.find((e) => e.id === id)
+    const ep = allAvailableEndpoints.find((e) => e.id === id)
     if (!ep) return
     clearAction()
     setSelectedId(ep.id)
@@ -191,11 +308,17 @@ export default function App() {
     name: string
     slug?: string
     forward_to: string
+    visibility?: 'public' | 'private'
+    custom_response_code?: number
+    custom_response_body?: string
   }) {
     const result = await create({
       name: input.name,
       slug: input.slug,
       forward_to: input.forward_to || undefined,
+      visibility: input.visibility,
+      custom_response_code: input.custom_response_code,
+      custom_response_body: input.custom_response_body,
     })
     if (result.endpoint.secret_key) {
       saveToken(result.endpoint.slug, result.endpoint.secret_key)
@@ -222,12 +345,18 @@ export default function App() {
     forward_to: string
     bridgeToken: string
     is_active: boolean
+    visibility?: 'public' | 'private'
+    custom_response_code?: number
+    custom_response_body?: string
   }) {
     if (!active) return
     await update(active.id, {
       name: input.name,
       forward_to: input.forward_to,
       is_active: input.is_active,
+      visibility: input.visibility,
+      custom_response_code: input.custom_response_code,
+      custom_response_body: input.custom_response_body,
     })
     saveToken(active.slug, input.bridgeToken)
     setBridgeToken(input.bridgeToken)
@@ -323,8 +452,12 @@ export default function App() {
 
   return (
     <DashboardLayout
-      endpoints={endpoints}
+      endpoints={allAvailableEndpoints}
       activeId={active?.id ?? null}
+      activeEndpoint={active}
+      user={user}
+      canAccessAdmin={user?.role === 'super_admin'}
+      isMutable={isMutable}
       onSelectEndpoint={handleSelectEndpoint}
       onEdit={() => {
         if (!active) return
@@ -335,7 +468,11 @@ export default function App() {
         if (!active) return
         setDeleteOpen(true)
       }}
+      onQuickOpenSlug={handleQuickOpenSlug}
+      onRemoveShared={removeSharedEndpoint}
       onSettings={() => setPanel('settings')}
+      onOpenAuth={() => setAuthOpen(true)}
+      onOpenAdmin={() => setAdminOpen(true)}
     >
       <div className="flex h-full min-h-0 flex-col">
         {endpointsError ? (
@@ -353,6 +490,10 @@ export default function App() {
             bridgeEnabled={bridgeEnabled}
             forwarding={forwarding}
             hasBridgeToken={Boolean(bridgeToken)}
+            isMutable={isMutable}
+            visibility={active.visibility}
+            secretKey={active.secret_key}
+            slug={active.slug}
             sendTestDisabled={endpointsLoading}
             onBridgeEnabledChange={(value) => {
               setBridgeEnabled(value)
@@ -433,7 +574,8 @@ export default function App() {
         <EndpointPanel
           mode={panel}
           endpoint={active}
-          endpoints={endpoints}
+          endpoints={allAvailableEndpoints}
+          user={user}
           bridgeToken={bridgeToken}
           adminKey={adminKey}
           loading={endpointsLoading && panel === 'edit'}
@@ -477,6 +619,26 @@ export default function App() {
           secret={createdSecret.secret}
           publicUrl={createdSecret.publicUrl}
           onDismiss={() => setCreatedSecret(null)}
+        />
+      ) : null}
+
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        user={user}
+        onAuthChange={(updated: User | null) => {
+          setUser(updated)
+          void mutateEndpoints()
+        }}
+      />
+
+      {user?.role === 'super_admin' ? (
+        <AdminModal
+          open={adminOpen}
+          onClose={() => setAdminOpen(false)}
+          onImpersonateSuccess={() => {
+            window.location.reload()
+          }}
         />
       ) : null}
     </DashboardLayout>

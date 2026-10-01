@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wireshed/wireshed/internal/database"
@@ -38,10 +40,57 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 	_, err := pool.Exec(ctx, `
-		TRUNCATE event_attempts, webhook_events, webhook_endpoints RESTART IDENTITY CASCADE
+		TRUNCATE
+			event_attempts, webhook_events, webhook_endpoints,
+			audit_log, workspace_api_tokens, organization_invitations, organization_members,
+			environments, workspaces, organizations,
+			users, system_configs
+		RESTART IDENTITY CASCADE
 	`)
 	if err != nil {
 		t.Fatalf("failed to truncate tables: %v", err)
+	}
+}
+
+// SeedWorkspace creates an organization, a workspace, and a Development
+// environment directly via SQL, returning their IDs. Useful for tests that
+// need a workspace fixture without going through the signup/provisioning flow.
+func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID, environmentID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO organizations (name) VALUES ($1) RETURNING id`,
+		"Test Org "+uuid.NewString(),
+	).Scan(&orgID); err != nil {
+		t.Fatalf("failed to seed organization: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO workspaces (organization_id, name) VALUES ($1, 'Default') RETURNING id`,
+		orgID,
+	).Scan(&workspaceID); err != nil {
+		t.Fatalf("failed to seed workspace: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO environments (workspace_id, name) VALUES ($1, 'Development') RETURNING id`,
+		workspaceID,
+	).Scan(&environmentID); err != nil {
+		t.Fatalf("failed to seed environment: %v", err)
+	}
+	return orgID, workspaceID, environmentID
+}
+
+// SetRateWindow seeds (or overwrites) an endpoint's rate-limit window for a
+// specific minute bucket, letting rate-limit tests avoid racing the clock.
+func SetRateWindow(t *testing.T, pool *pgxpool.Pool, endpointID uuid.UUID, startedAt time.Time, count int) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO endpoint_rate_windows (endpoint_id, window_started_at, request_count)
+		VALUES ($1, date_trunc('minute', $2), $3)
+		ON CONFLICT (endpoint_id, window_started_at) DO UPDATE SET request_count = EXCLUDED.request_count
+	`, endpointID, startedAt, count)
+	if err != nil {
+		t.Fatalf("failed to seed rate window: %v", err)
 	}
 }
 

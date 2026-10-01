@@ -4,6 +4,16 @@ export type ForwardingStatus =
   | 'FORWARDED'
   | 'FAILED'
   | 'QUEUED'
+  | 'RETRY_SCHEDULED'
+  | 'DEAD_LETTERED'
+
+export interface User {
+  id: string
+  email: string
+  role: 'super_admin' | 'user'
+  is_active: boolean
+  created_at: string
+}
 
 export interface Endpoint {
   id: string
@@ -11,7 +21,24 @@ export interface Endpoint {
   slug: string
   secret_key?: string
   forward_to: string
+  user_id?: string | null
+  device_id?: string
+  visibility?: 'public' | 'private'
+  custom_response_code?: number
+  custom_response_body?: string
   is_active: boolean
+  is_paused?: boolean
+  maintenance_reason?: string
+  max_body_bytes?: number | null
+  rate_limit_per_minute?: number | null
+  response_mode?: 'immediate' | 'wait_for_forward'
+  retention_hours?: number | null
+  retry_max_attempts?: number
+  retry_window_hours?: number
+  retry_initial_delay_seconds?: number
+  retry_backoff_multiplier?: number
+  strict_ordering?: boolean
+  delivery_receiver_user_id?: string | null
   created_at: string
   public_url?: string
 }
@@ -68,6 +95,17 @@ export interface WebhookEventView {
 export interface EventDetail {
   event: WebhookEvent
   attempts: EventAttempt[]
+}
+
+export interface SystemMetrics {
+  database_size_bytes: number
+  database_size_pretty: string
+  total_events: number
+  total_endpoints: number
+  total_users: number
+  heap_alloc_bytes: number
+  num_goroutines: number
+  active_ws_connections: number
 }
 
 export interface DispatchFrame {

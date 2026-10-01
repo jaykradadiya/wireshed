@@ -14,7 +14,14 @@ export function useEndpoints() {
     refreshInterval: 5000,
   })
 
-  async function create(input: { name: string; slug?: string; forward_to?: string }) {
+  async function create(input: {
+    name: string
+    slug?: string
+    forward_to?: string
+    visibility?: 'public' | 'private'
+    custom_response_code?: number
+    custom_response_body?: string
+  }) {
     const result = await createEndpoint(input)
     await mutate()
     return result
@@ -22,7 +29,26 @@ export function useEndpoints() {
 
   async function update(
     id: string,
-    input: { name?: string; forward_to?: string; is_active?: boolean },
+    input: {
+      name?: string
+      forward_to?: string
+      is_active?: boolean
+      visibility?: 'public' | 'private'
+      custom_response_code?: number
+      custom_response_body?: string
+      is_paused?: boolean
+      maintenance_reason?: string
+      max_body_bytes?: number
+      rate_limit_per_minute?: number
+      response_mode?: 'immediate' | 'wait_for_forward'
+      retention_hours?: number
+      retry_max_attempts?: number
+      retry_window_hours?: number
+      retry_initial_delay_seconds?: number
+      retry_backoff_multiplier?: number
+      strict_ordering?: boolean
+      delivery_receiver_user_id?: string
+    },
   ) {
     const result = await patchEndpoint(id, input)
     await mutate()

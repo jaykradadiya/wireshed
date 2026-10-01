@@ -9,9 +9,13 @@ import (
 	"testing"
 
 	"github.com/wireshed/wireshed/internal/api"
+	"github.com/wireshed/wireshed/internal/auth"
 	"github.com/wireshed/wireshed/internal/bridge"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/internal/metrics"
+	"github.com/wireshed/wireshed/internal/organization"
+	"github.com/wireshed/wireshed/internal/system"
 	"github.com/wireshed/wireshed/tests/testutil"
 )
 
@@ -70,10 +74,14 @@ func (h *fakeHub) dispatchCount() int {
 }
 
 type testEnv struct {
-	handler   http.Handler
-	endpoints *endpoint.Store
-	events    *event.Store
-	hub       *fakeHub
+	handler       http.Handler
+	endpoints     *endpoint.Store
+	events        *event.Store
+	users         *auth.Store
+	system        *system.Store
+	metrics       *metrics.Collector
+	organizations *organization.Store
+	hub           *fakeHub
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -88,22 +96,35 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 	hub := &fakeHub{}
 	endpoints := endpoint.NewStore(pool)
 	events := event.NewStore(pool)
+	users := auth.NewStore(pool, "test-jwt-secret")
+	systemStore := system.NewStore(pool)
+	metricsCollector := metrics.NewCollector(pool, func() int { return 0 })
+	organizationStore := organization.NewStore(pool)
+
 	srv := api.NewServer(api.Options{
-		Endpoints:    endpoints,
-		Events:       events,
-		Hub:          hub,
-		Pinger:       pool,
-		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		AdminKey:     testAdminKey,
-		WebOrigin:    webOrigin,
-		PublicBase:   "http://localhost:8080",
-		MaxBodyBytes: 1 << 20,
+		Endpoints:     endpoints,
+		Events:        events,
+		Users:         users,
+		System:        systemStore,
+		Metrics:       metricsCollector,
+		Organizations: organizationStore,
+		Hub:           hub,
+		Pinger:        pool,
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		AdminKey:      testAdminKey,
+		WebOrigin:     webOrigin,
+		PublicBase:    "http://localhost:8080",
+		MaxBodyBytes:  1 << 20,
 	})
 	return &testEnv{
-		handler:   srv.Handler(),
-		endpoints: endpoints,
-		events:    events,
-		hub:       hub,
+		handler:       srv.Handler(),
+		endpoints:     endpoints,
+		events:        events,
+		users:         users,
+		system:        systemStore,
+		metrics:       metricsCollector,
+		organizations: organizationStore,
+		hub:           hub,
 	}
 }
 
@@ -111,6 +132,20 @@ func (e *testEnv) adminReq(t *testing.T, method, path string, body io.Reader) *h
 	t.Helper()
 	req := httptest.NewRequest(method, path, body)
 	req.Header.Set("X-Admin-Key", testAdminKey)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec.Result()
+}
+
+func (e *testEnv) authReq(t *testing.T, token, method, path string, body io.Reader) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(method, path, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

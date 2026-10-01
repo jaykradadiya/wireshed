@@ -3,42 +3,112 @@ package endpoint
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const secretPrefix = "ws_sec_"
-const secretBytes = 24
+const (
+	secretPrefix        = "ws_sec_"
+	secretBytes         = 24
+	VisibilityPublic    = "public"
+	VisibilityPrivate   = "private"
+	DefaultResponseCode = 202
+	DefaultResponseBody = `{"status":"accepted"}`
+	SlugPrefix          = "e_"
+	SlugRandomBytes     = 32
+	maxSlugInsertRetry  = 5
+	MaxRetentionHours   = 720
+)
 
 var ErrNotFound = errors.New("endpoint not found")
 
+const endpointColumns = `id, user_id, device_id, name, slug, secret_key, forward_to, visibility,
+	       custom_response_code, custom_response_body, is_active, is_paused, maintenance_reason,
+	       max_body_bytes, rate_limit_per_minute, response_mode, retention_hours, retry_max_attempts,
+	       retry_window_hours, retry_initial_delay_seconds, retry_backoff_multiplier, strict_ordering,
+	       delivery_receiver_user_id, workspace_id, environment_id, created_by_user_id, created_at`
+
 type Endpoint struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Slug      string    `json:"slug"`
-	SecretKey string    `json:"secret_key,omitempty"`
-	ForwardTo string    `json:"forward_to"`
-	IsActive  bool      `json:"is_active"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                     uuid.UUID         `json:"id"`
+	UserID                 *uuid.UUID        `json:"user_id,omitempty"`
+	DeviceID               string            `json:"device_id,omitempty"`
+	Name                   string            `json:"name"`
+	Slug                   string            `json:"slug"`
+	SecretKey              string            `json:"secret_key,omitempty"`
+	ForwardTo              string            `json:"forward_to"`
+	Visibility             string            `json:"visibility"`
+	CustomResponseCode     int               `json:"custom_response_code"`
+	CustomResponseBody     string            `json:"custom_response_body"`
+	CustomResponseHeaders  map[string]string `json:"custom_response_headers,omitempty"`
+	IsActive               bool              `json:"is_active"`
+	IsPaused               bool              `json:"is_paused"`
+	MaintenanceReason      string            `json:"maintenance_reason,omitempty"`
+	MaxBodyBytes           *int64            `json:"max_body_bytes,omitempty"`
+	RateLimitPerMinute     *int              `json:"rate_limit_per_minute,omitempty"`
+	ResponseMode           string            `json:"response_mode"`
+	RetentionHours         *int              `json:"retention_hours,omitempty"`
+	RetryMaxAttempts       int               `json:"retry_max_attempts"`
+	RetryWindowHours       int               `json:"retry_window_hours"`
+	RetryInitialDelaySecs  int               `json:"retry_initial_delay_seconds"`
+	RetryBackoffMultiplier float64           `json:"retry_backoff_multiplier"`
+	StrictOrdering         bool              `json:"strict_ordering"`
+	DeliveryReceiverUserID *uuid.UUID        `json:"delivery_receiver_user_id,omitempty"`
+	WorkspaceID            *uuid.UUID        `json:"workspace_id,omitempty"`
+	EnvironmentID          *uuid.UUID        `json:"environment_id,omitempty"`
+	CreatedByUserID        *uuid.UUID        `json:"created_by_user_id,omitempty"`
+	CreatedAt              time.Time         `json:"created_at"`
+}
+
+type IPRule struct {
+	ID     uuid.UUID `json:"id"`
+	CIDR   string    `json:"cidr"`
+	Action string    `json:"action"`
 }
 
 type CreateInput struct {
-	Name      string
-	Slug      string
-	ForwardTo string
+	Name               string
+	Slug               string
+	ForwardTo          string
+	UserID             *uuid.UUID
+	DeviceID           string
+	Visibility         string
+	CustomResponseCode int
+	CustomResponseBody string
+	WorkspaceID        *uuid.UUID
+	EnvironmentID      *uuid.UUID
+	CreatedByUserID    *uuid.UUID
 }
 
 type UpdateInput struct {
-	Name      *string
-	ForwardTo *string
-	IsActive  *bool
+	Name                   *string
+	ForwardTo              *string
+	IsActive               *bool
+	Visibility             *string
+	CustomResponseCode     *int
+	CustomResponseBody     *string
+	IsPaused               *bool
+	MaintenanceReason      *string
+	MaxBodyBytes           *int64
+	RateLimitPerMinute     *int
+	ResponseMode           *string
+	RetentionHours         *int
+	RetryMaxAttempts       *int
+	RetryWindowHours       *int
+	RetryInitialDelaySecs  *int
+	RetryBackoffMultiplier *float64
+	StrictOrdering         *bool
+	DeliveryReceiverUserID *uuid.UUID
+	EnvironmentID          *uuid.UUID
 }
 
 type Store struct {
@@ -51,79 +121,234 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 func (s *Store) Create(ctx context.Context, in CreateInput) (Endpoint, error) {
 	slug := strings.TrimSpace(in.Slug)
-	if slug == "" {
-		slug = randomSlug()
+	autoSlug := slug == ""
+	if autoSlug {
+		var err error
+		slug, err = GenerateSlug()
+		if err != nil {
+			return Endpoint{}, err
+		}
 	}
 	secret, err := generateSecret()
 	if err != nil {
 		return Endpoint{}, err
 	}
-	ep := Endpoint{
-		ID:        uuid.New(),
-		Name:      strings.TrimSpace(in.Name),
-		Slug:      slug,
-		SecretKey: secret,
-		ForwardTo: strings.TrimSpace(in.ForwardTo),
-		IsActive:  true,
+	vis := in.Visibility
+	if vis != VisibilityPrivate {
+		vis = VisibilityPublic
 	}
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO webhook_endpoints (id, name, slug, secret_key, forward_to, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at
-	`, ep.ID, ep.Name, ep.Slug, ep.SecretKey, ep.ForwardTo, ep.IsActive).Scan(&ep.CreatedAt)
-	if err != nil {
+	code := in.CustomResponseCode
+	if code <= 0 {
+		code = DefaultResponseCode
+	}
+	body := in.CustomResponseBody
+	if body == "" {
+		body = DefaultResponseBody
+	}
+	ep := Endpoint{
+		ID:                     uuid.New(),
+		UserID:                 in.UserID,
+		DeviceID:               strings.TrimSpace(in.DeviceID),
+		Name:                   strings.TrimSpace(in.Name),
+		Slug:                   slug,
+		SecretKey:              secret,
+		ForwardTo:              strings.TrimSpace(in.ForwardTo),
+		Visibility:             vis,
+		CustomResponseCode:     code,
+		CustomResponseBody:     body,
+		IsActive:               true,
+		ResponseMode:           "immediate",
+		RetryMaxAttempts:       2,
+		RetryWindowHours:       24,
+		RetryInitialDelaySecs:  60,
+		RetryBackoffMultiplier: 2,
+		DeliveryReceiverUserID: in.UserID,
+		WorkspaceID:            in.WorkspaceID,
+		EnvironmentID:          in.EnvironmentID,
+		CreatedByUserID:        in.CreatedByUserID,
+	}
+
+	for attempt := 0; attempt < maxSlugInsertRetry; attempt++ {
+		err = s.pool.QueryRow(ctx, `
+			INSERT INTO webhook_endpoints (
+				id, user_id, device_id, name, slug, secret_key, forward_to,
+				visibility, custom_response_code, custom_response_body, is_active, delivery_receiver_user_id,
+				workspace_id, environment_id, created_by_user_id
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			RETURNING created_at
+		`, ep.ID, ep.UserID, nullIfEmpty(ep.DeviceID), ep.Name, ep.Slug, ep.SecretKey, ep.ForwardTo,
+			ep.Visibility, ep.CustomResponseCode, ep.CustomResponseBody, ep.IsActive, ep.DeliveryReceiverUserID,
+			ep.WorkspaceID, ep.EnvironmentID, ep.CreatedByUserID).Scan(&ep.CreatedAt)
+		if err == nil {
+			return ep, nil
+		}
+		if autoSlug && isUniqueViolation(err) {
+			newSlug, genErr := GenerateSlug()
+			if genErr != nil {
+				return Endpoint{}, genErr
+			}
+			ep.Slug = newSlug
+			continue
+		}
 		return Endpoint{}, fmt.Errorf("failed to create endpoint: %w", err)
 	}
-	return ep, nil
+	return Endpoint{}, fmt.Errorf("failed to create endpoint: %w", err)
 }
 
 func (s *Store) List(ctx context.Context) ([]Endpoint, error) {
+	return s.ListAll(ctx)
+}
+
+func (s *Store) ListAll(ctx context.Context) ([]Endpoint, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, forward_to, is_active, created_at
+		SELECT `+endpointColumns+`
 		FROM webhook_endpoints
 		ORDER BY created_at DESC
 	`)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list endpoints: %w", err)
+		return nil, fmt.Errorf("failed to list all endpoints: %w", err)
 	}
 	defer rows.Close()
-	out := make([]Endpoint, 0)
-	for rows.Next() {
-		var ep Endpoint
-		if err := rows.Scan(&ep.ID, &ep.Name, &ep.Slug, &ep.ForwardTo, &ep.IsActive, &ep.CreatedAt); err != nil {
-			return nil, fmt.Errorf("failed to scan endpoint: %w", err)
-		}
-		out = append(out, ep)
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ListByUser(ctx context.Context, userID uuid.UUID) ([]Endpoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+endpointColumns+`
+		FROM webhook_endpoints
+		WHERE user_id = $1
+		ORDER BY created_at DESC
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints by user: %w", err)
 	}
-	return out, rows.Err()
+	defer rows.Close()
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ListByDevice(ctx context.Context, deviceID string) ([]Endpoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+endpointColumns+`
+		FROM webhook_endpoints
+		WHERE device_id = $1 AND user_id IS NULL
+		ORDER BY created_at DESC
+	`, deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints by device: %w", err)
+	}
+	defer rows.Close()
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ListByUserAndDevice(ctx context.Context, userID uuid.UUID, deviceID string) ([]Endpoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+endpointColumns+`
+		FROM webhook_endpoints
+		WHERE user_id = $1 OR (user_id IS NULL AND device_id = $2)
+		ORDER BY created_at DESC
+	`, userID, deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints by user and device: %w", err)
+	}
+	defer rows.Close()
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]Endpoint, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+endpointColumns+`
+		FROM webhook_endpoints
+		WHERE workspace_id = $1
+		ORDER BY created_at DESC
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints by workspace: %w", err)
+	}
+	defer rows.Close()
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ListByWorkspaceAndEnvironment(ctx context.Context, workspaceID uuid.UUID, environmentID *uuid.UUID) ([]Endpoint, error) {
+	if environmentID == nil {
+		return s.ListByWorkspace(ctx, workspaceID)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+endpointColumns+`
+		FROM webhook_endpoints
+		WHERE workspace_id = $1 AND environment_id = $2
+		ORDER BY created_at DESC
+	`, workspaceID, *environmentID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints by workspace and environment: %w", err)
+	}
+	defer rows.Close()
+	return scanEndpoints(rows)
+}
+
+func (s *Store) ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhook_endpoints
+		SET user_id = $2
+		WHERE device_id = $1 AND user_id IS NULL
+	`, deviceID, userID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to claim device endpoints: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Endpoint, error) {
 	var ep Endpoint
+	var devID, maintenanceReason *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, slug, forward_to, is_active, created_at
+		SELECT `+endpointColumns+`
 		FROM webhook_endpoints WHERE id = $1
-	`, id).Scan(&ep.ID, &ep.Name, &ep.Slug, &ep.ForwardTo, &ep.IsActive, &ep.CreatedAt)
+	`, id).Scan(
+		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
+		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
+		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
+		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
 	}
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to get endpoint: %w", err)
 	}
+	if devID != nil {
+		ep.DeviceID = *devID
+	}
+	if maintenanceReason != nil {
+		ep.MaintenanceReason = *maintenanceReason
+	}
 	return ep, nil
 }
 
 func (s *Store) GetBySlug(ctx context.Context, slug string) (Endpoint, error) {
 	var ep Endpoint
+	var devID, maintenanceReason *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, slug, secret_key, forward_to, is_active, created_at
+		SELECT `+endpointColumns+`
 		FROM webhook_endpoints WHERE slug = $1
-	`, slug).Scan(&ep.ID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo, &ep.IsActive, &ep.CreatedAt)
+	`, slug).Scan(
+		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
+		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
+		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
+		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
 	}
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to get endpoint by slug: %w", err)
+	}
+	if maintenanceReason != nil {
+		ep.MaintenanceReason = *maintenanceReason
+	}
+	if devID != nil {
+		ep.DeviceID = *devID
 	}
 	return ep, nil
 }
@@ -153,9 +378,76 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Endpo
 	if in.IsActive != nil {
 		ep.IsActive = *in.IsActive
 	}
+	if in.Visibility != nil {
+		if *in.Visibility == VisibilityPrivate {
+			ep.Visibility = VisibilityPrivate
+		} else {
+			ep.Visibility = VisibilityPublic
+		}
+	}
+	if in.CustomResponseCode != nil && *in.CustomResponseCode > 0 {
+		ep.CustomResponseCode = *in.CustomResponseCode
+	}
+	if in.CustomResponseBody != nil {
+		ep.CustomResponseBody = *in.CustomResponseBody
+	}
+	if in.IsPaused != nil {
+		ep.IsPaused = *in.IsPaused
+	}
+	if in.MaintenanceReason != nil {
+		ep.MaintenanceReason = strings.TrimSpace(*in.MaintenanceReason)
+	}
+	if in.MaxBodyBytes != nil {
+		ep.MaxBodyBytes = in.MaxBodyBytes
+	}
+	if in.RateLimitPerMinute != nil {
+		ep.RateLimitPerMinute = in.RateLimitPerMinute
+	}
+	if in.ResponseMode != nil && (*in.ResponseMode == "immediate" || *in.ResponseMode == "wait_for_forward") {
+		ep.ResponseMode = *in.ResponseMode
+	}
+	if in.RetentionHours != nil {
+		hours := *in.RetentionHours
+		if hours > MaxRetentionHours {
+			hours = MaxRetentionHours
+		}
+		ep.RetentionHours = &hours
+	}
+	if in.RetryMaxAttempts != nil && *in.RetryMaxAttempts >= 1 {
+		ep.RetryMaxAttempts = *in.RetryMaxAttempts
+	}
+	if in.RetryWindowHours != nil && *in.RetryWindowHours >= 1 {
+		ep.RetryWindowHours = *in.RetryWindowHours
+	}
+	if in.RetryInitialDelaySecs != nil && *in.RetryInitialDelaySecs >= 1 {
+		ep.RetryInitialDelaySecs = *in.RetryInitialDelaySecs
+	}
+	if in.RetryBackoffMultiplier != nil && *in.RetryBackoffMultiplier >= 1 {
+		ep.RetryBackoffMultiplier = *in.RetryBackoffMultiplier
+	}
+	if in.StrictOrdering != nil {
+		ep.StrictOrdering = *in.StrictOrdering
+	}
+	if in.DeliveryReceiverUserID != nil {
+		ep.DeliveryReceiverUserID = in.DeliveryReceiverUserID
+	}
+	if in.EnvironmentID != nil {
+		ep.EnvironmentID = in.EnvironmentID
+	}
 	_, err = s.pool.Exec(ctx, `
-		UPDATE webhook_endpoints SET name = $2, forward_to = $3, is_active = $4 WHERE id = $1
-	`, ep.ID, ep.Name, ep.ForwardTo, ep.IsActive)
+		UPDATE webhook_endpoints
+		SET name = $2, forward_to = $3, is_active = $4, visibility = $5,
+		    custom_response_code = $6, custom_response_body = $7, is_paused = $8,
+		    maintenance_reason = $9, max_body_bytes = $10, rate_limit_per_minute = $11,
+		    response_mode = $12, retention_hours = $13, retry_max_attempts = $14,
+		    retry_window_hours = $15, retry_initial_delay_seconds = $16,
+		    retry_backoff_multiplier = $17, strict_ordering = $18, delivery_receiver_user_id = $19,
+		    environment_id = $20
+		WHERE id = $1
+	`, ep.ID, ep.Name, ep.ForwardTo, ep.IsActive, ep.Visibility, ep.CustomResponseCode, ep.CustomResponseBody,
+		ep.IsPaused, nullIfEmpty(ep.MaintenanceReason), ep.MaxBodyBytes, ep.RateLimitPerMinute, ep.ResponseMode,
+		ep.RetentionHours, ep.RetryMaxAttempts, ep.RetryWindowHours, ep.RetryInitialDelaySecs,
+		ep.RetryBackoffMultiplier, ep.StrictOrdering, ep.DeliveryReceiverUserID, ep.EnvironmentID)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to update endpoint: %w", err)
 	}
@@ -173,6 +465,133 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// PermitsIP applies endpoint CIDR rules. Explicit blocks always win; when one
+// or more allow rules exist, an address must match an allow rule as well.
+func (s *Store) PermitsIP(ctx context.Context, endpointID uuid.UUID, ip string) (bool, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT cidr::text, action FROM endpoint_ip_rules WHERE endpoint_id = $1`, endpointID)
+	if err != nil {
+		return false, fmt.Errorf("failed to list endpoint ip rules: %w", err)
+	}
+	defer rows.Close()
+	hasAllow, allowed := false, false
+	for rows.Next() {
+		var cidr, action string
+		if err := rows.Scan(&cidr, &action); err != nil {
+			return false, fmt.Errorf("failed to scan endpoint ip rule: %w", err)
+		}
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			continue
+		}
+		if action == "allow" {
+			hasAllow = true
+		}
+		if !prefix.Contains(addr) {
+			continue
+		}
+		if action == "block" {
+			return false, nil
+		}
+		if action == "allow" {
+			allowed = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return !hasAllow || allowed, nil
+}
+
+func (s *Store) ReplaceIPRules(ctx context.Context, endpointID uuid.UUID, rules []IPRule) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM endpoint_ip_rules WHERE endpoint_id = $1`, endpointID); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(rule.CIDR))
+		if err != nil {
+			return fmt.Errorf("invalid CIDR %q", rule.CIDR)
+		}
+		if rule.Action != "allow" && rule.Action != "block" {
+			return fmt.Errorf("invalid IP rule action")
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO endpoint_ip_rules (endpoint_id, cidr, action) VALUES ($1, $2, $3)`, endpointID, prefix.String(), rule.Action); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ListIPRules(ctx context.Context, endpointID uuid.UUID) ([]IPRule, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, cidr::text, action FROM endpoint_ip_rules WHERE endpoint_id = $1 ORDER BY created_at`, endpointID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	rules := make([]IPRule, 0)
+	for rows.Next() {
+		var rule IPRule
+		if err := rows.Scan(&rule.ID, &rule.CIDR, &rule.Action); err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+	return rules, rows.Err()
+}
+
+// ConsumeRateLimit atomically records one request in the current minute.
+// It returns true when the request remains within the supplied limit.
+func (s *Store) ConsumeRateLimit(ctx context.Context, endpointID uuid.UUID, limit int) (bool, error) {
+	if limit <= 0 {
+		return true, nil
+	}
+	var count int
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO endpoint_rate_windows (endpoint_id, window_started_at, request_count)
+		VALUES ($1, date_trunc('minute', NOW()), 1)
+		ON CONFLICT (endpoint_id, window_started_at) DO UPDATE
+		SET request_count = endpoint_rate_windows.request_count + 1
+		RETURNING request_count
+	`, endpointID).Scan(&count)
+	if err != nil {
+		return false, fmt.Errorf("failed to consume endpoint rate limit: %w", err)
+	}
+	return count <= limit, nil
+}
+
+func scanEndpoints(rows pgx.Rows) ([]Endpoint, error) {
+	out := make([]Endpoint, 0)
+	for rows.Next() {
+		var ep Endpoint
+		var devID, maintenanceReason *string
+		if err := rows.Scan(
+			&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
+			&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
+			&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+			&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
+			&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan endpoint: %w", err)
+		}
+		if devID != nil {
+			ep.DeviceID = *devID
+		}
+		if maintenanceReason != nil {
+			ep.MaintenanceReason = *maintenanceReason
+		}
+		out = append(out, ep)
+	}
+	return out, rows.Err()
+}
+
 func generateSecret() (string, error) {
 	buf := make([]byte, secretBytes)
 	if _, err := rand.Read(buf); err != nil {
@@ -181,8 +600,25 @@ func generateSecret() (string, error) {
 	return secretPrefix + hex.EncodeToString(buf), nil
 }
 
-func randomSlug() string {
-	buf := make([]byte, 5)
-	_, _ = rand.Read(buf)
-	return hex.EncodeToString(buf)
+func GenerateSlug() (string, error) {
+	buf := make([]byte, SlugRandomBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("failed to generate secure random slug: %w", err)
+	}
+	return SlugPrefix + base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
+	}
+	return false
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

@@ -105,6 +105,18 @@ func (h *Hub) HasClients(slug string) bool {
 	return len(h.clients[slug]) > 0
 }
 
+// ConnectionCount returns the total number of connected bridge clients
+// across all slugs.
+func (h *Hub) ConnectionCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, set := range h.clients {
+		n += len(set)
+	}
+	return n
+}
+
 func (h *Hub) DispatchToSlug(slug string, ev DispatchEvent) int {
 	ev.Type = FrameTypeDispatch
 	payload, err := json.Marshal(ev)

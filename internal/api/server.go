@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,17 +11,23 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wireshed/wireshed/internal/auth"
 	"github.com/wireshed/wireshed/internal/bridge"
 	"github.com/wireshed/wireshed/internal/config"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/internal/metrics"
+	"github.com/wireshed/wireshed/internal/organization"
 )
 
 const (
 	adminHeaderKey           = "X-Admin-Key"
+	endpointTokenHeaderKey   = "X-Endpoint-Token"
+	deviceIDHeaderKey        = "X-Device-ID"
 	defaultEventPageSize     = 50
 	healthPingTimeout        = 2 * time.Second
 	testPayloadJSON          = `{"event":"payment.succeeded","id":"evt_test_123","amount":4999}`
@@ -30,11 +37,22 @@ const (
 type EndpointStore interface {
 	Create(ctx context.Context, in endpoint.CreateInput) (endpoint.Endpoint, error)
 	List(ctx context.Context) ([]endpoint.Endpoint, error)
+	ListAll(ctx context.Context) ([]endpoint.Endpoint, error)
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]endpoint.Endpoint, error)
+	ListByDevice(ctx context.Context, deviceID string) ([]endpoint.Endpoint, error)
+	ListByUserAndDevice(ctx context.Context, userID uuid.UUID, deviceID string) ([]endpoint.Endpoint, error)
+	ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]endpoint.Endpoint, error)
+	ListByWorkspaceAndEnvironment(ctx context.Context, workspaceID uuid.UUID, environmentID *uuid.UUID) ([]endpoint.Endpoint, error)
+	ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID) (int64, error)
 	GetByID(ctx context.Context, id uuid.UUID) (endpoint.Endpoint, error)
 	GetBySlug(ctx context.Context, slug string) (endpoint.Endpoint, error)
 	GetActiveBySlug(ctx context.Context, slug string) (endpoint.Endpoint, error)
 	Update(ctx context.Context, id uuid.UUID, in endpoint.UpdateInput) (endpoint.Endpoint, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+	PermitsIP(ctx context.Context, endpointID uuid.UUID, ip string) (bool, error)
+	ConsumeRateLimit(ctx context.Context, endpointID uuid.UUID, limit int) (bool, error)
+	ListIPRules(ctx context.Context, endpointID uuid.UUID) ([]endpoint.IPRule, error)
+	ReplaceIPRules(ctx context.Context, endpointID uuid.UUID, rules []endpoint.IPRule) error
 }
 
 type EventStore interface {
@@ -48,6 +66,59 @@ type EventStore interface {
 	ListPendingForEndpoint(ctx context.Context, endpointID uuid.UUID, limit int) ([]event.Event, error)
 	ListAttempts(ctx context.Context, eventID uuid.UUID) ([]event.Attempt, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+	ListTimeline(ctx context.Context, eventID uuid.UUID) ([]event.TimelineEntry, error)
+	SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filter event.SearchFilter) ([]event.Event, error)
+	ListDue(ctx context.Context, limit int) ([]event.Event, error)
+	DeadLetterExpired(ctx context.Context) (int64, error)
+	ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) (int64, error)
+	HasOlderInFlight(ctx context.Context, endpointID uuid.UUID, before time.Time) (bool, error)
+	ListDeadLettered(ctx context.Context, endpointID uuid.UUID, limit, offset int) ([]event.Event, error)
+	CountDeadLettered(ctx context.Context, endpointID uuid.UUID) (int, error)
+	DiscardDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID) (int64, error)
+	RequeueDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID, windowHours int) (int64, error)
+}
+
+type UserStore interface {
+	CreateUser(ctx context.Context, email, password, role string) (auth.User, error)
+	Authenticate(ctx context.Context, email, password string) (auth.User, string, error)
+	GetByID(ctx context.Context, id uuid.UUID) (auth.User, error)
+	ListUsers(ctx context.Context) ([]auth.User, error)
+	Impersonate(ctx context.Context, adminID, targetUserID uuid.UUID) (auth.User, string, error)
+	ImpersonateAsSystem(ctx context.Context, targetUserID uuid.UUID) (auth.User, string, error)
+	ParseToken(tokenStr string) (auth.Claims, error)
+	CountSuperAdmins(ctx context.Context) (int, error)
+}
+
+type SystemStore interface {
+	List(ctx context.Context) (map[string]any, error)
+	Set(ctx context.Context, key string, value any) error
+}
+
+type MetricsCollector interface {
+	Collect(ctx context.Context) (metrics.SystemMetrics, error)
+}
+
+type OrganizationStore interface {
+	ProvisionPersonal(ctx context.Context, userID uuid.UUID, email string) (organization.Organization, organization.Workspace, organization.Environment, error)
+	ListForUser(ctx context.Context, userID uuid.UUID) ([]organization.Organization, error)
+	ListMembers(ctx context.Context, orgID uuid.UUID) ([]organization.Member, error)
+	RoleForUser(ctx context.Context, orgID, userID uuid.UUID) (string, error)
+	SetMemberRole(ctx context.Context, orgID, userID uuid.UUID, role string) error
+	CreateInvitation(ctx context.Context, orgID, actorID uuid.UUID, role string) (organization.Invitation, string, error)
+	AcceptInvitation(ctx context.Context, token string, userID uuid.UUID) (uuid.UUID, error)
+	Audit(ctx context.Context, orgID *uuid.UUID, actorID *uuid.UUID, action, resource string, resourceID *uuid.UUID, reason string) error
+	ResolveDefaultScope(ctx context.Context, userID uuid.UUID) (workspaceID, environmentID uuid.UUID, err error)
+	WorkspaceBelongsToUser(ctx context.Context, workspaceID, userID uuid.UUID) (orgID uuid.UUID, role string, err error)
+	EnvironmentBelongsToWorkspace(ctx context.Context, environmentID, workspaceID uuid.UUID) (bool, error)
+	GetWorkspace(ctx context.Context, workspaceID uuid.UUID) (organization.Workspace, error)
+	CreateWorkspace(ctx context.Context, orgID uuid.UUID, name string) (organization.Workspace, error)
+	ListWorkspaces(ctx context.Context, orgID uuid.UUID) ([]organization.Workspace, error)
+	UpdateWorkspace(ctx context.Context, workspaceID uuid.UUID, in organization.UpdateWorkspaceInput) (organization.Workspace, error)
+	DeleteWorkspace(ctx context.Context, workspaceID uuid.UUID) error
+	CreateEnvironment(ctx context.Context, workspaceID uuid.UUID, name string) (organization.Environment, error)
+	ListEnvironments(ctx context.Context, workspaceID uuid.UUID) ([]organization.Environment, error)
+	DeleteEnvironment(ctx context.Context, environmentID uuid.UUID) error
+	WorkspaceIDForEnvironment(ctx context.Context, environmentID uuid.UUID) (uuid.UUID, error)
 }
 
 type Dispatcher interface {
@@ -64,42 +135,57 @@ type Pinger interface {
 }
 
 type Server struct {
-	endpoints    EndpointStore
-	events       EventStore
-	hub          Dispatcher
-	pinger       Pinger
-	logger       *slog.Logger
-	adminKey     string
-	webOrigin    string
-	publicBase   string
-	maxBodyBytes int64
-	mux          *http.ServeMux
+	endpoints     EndpointStore
+	events        EventStore
+	users         UserStore
+	system        SystemStore
+	metrics       MetricsCollector
+	organizations OrganizationStore
+	hub           Dispatcher
+	pinger        Pinger
+	logger        *slog.Logger
+	adminKey      string
+	webOrigin     string
+	publicBase    string
+	maxBodyBytes  int64
+	mux           *http.ServeMux
+	waitersMu     sync.Mutex
+	waiters       map[uuid.UUID]chan bridge.AckFrame
 }
 
 type Options struct {
-	Endpoints    EndpointStore
-	Events       EventStore
-	Hub          Dispatcher
-	Pinger       Pinger
-	Logger       *slog.Logger
-	AdminKey     string
-	WebOrigin    string
-	PublicBase   string
-	MaxBodyBytes int64
+	Endpoints     EndpointStore
+	Events        EventStore
+	Users         UserStore
+	System        SystemStore
+	Metrics       MetricsCollector
+	Organizations OrganizationStore
+	Hub           Dispatcher
+	Pinger        Pinger
+	Logger        *slog.Logger
+	AdminKey      string
+	WebOrigin     string
+	PublicBase    string
+	MaxBodyBytes  int64
 }
 
 func NewServer(opts Options) *Server {
 	s := &Server{
-		endpoints:    opts.Endpoints,
-		events:       opts.Events,
-		hub:          opts.Hub,
-		pinger:       opts.Pinger,
-		logger:       opts.Logger,
-		adminKey:     opts.AdminKey,
-		webOrigin:    opts.WebOrigin,
-		publicBase:   strings.TrimRight(opts.PublicBase, "/"),
-		maxBodyBytes: opts.MaxBodyBytes,
-		mux:          http.NewServeMux(),
+		endpoints:     opts.Endpoints,
+		events:        opts.Events,
+		users:         opts.Users,
+		system:        opts.System,
+		metrics:       opts.Metrics,
+		organizations: opts.Organizations,
+		hub:           opts.Hub,
+		pinger:        opts.Pinger,
+		logger:        opts.Logger,
+		adminKey:      opts.AdminKey,
+		webOrigin:     opts.WebOrigin,
+		publicBase:    strings.TrimRight(opts.PublicBase, "/"),
+		maxBodyBytes:  opts.MaxBodyBytes,
+		waiters:       make(map[uuid.UUID]chan bridge.AckFrame),
+		mux:           http.NewServeMux(),
 	}
 	s.routes()
 	s.hub.SetAckHandler(s.handleAck)
@@ -111,19 +197,175 @@ func (s *Server) Handler() http.Handler {
 	return s.withCORS(s.mux)
 }
 
+// RunDeliveryScheduler drives persisted retries while the browser bridge remains
+// the delivery transport. A due event remains queued if no receiver is online.
+func (s *Server) RunDeliveryScheduler(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		s.processDueDeliveries(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+const staleForwardingTimeout = 2 * time.Minute
+
+func (s *Server) processDueDeliveries(ctx context.Context) {
+	if n, err := s.events.ReclaimStaleForwarding(ctx, staleForwardingTimeout); err != nil {
+		s.logger.Error("failed to reclaim stale forwarding events", "error", err)
+	} else if n > 0 {
+		s.logger.Info("reclaimed stale forwarding events", "count", n)
+	}
+	if n, err := s.events.DeadLetterExpired(ctx); err != nil {
+		s.logger.Error("failed to expire delivery window", "error", err)
+	} else if n > 0 {
+		s.logger.Info("dead-lettered expired deliveries", "count", n)
+	}
+	due, err := s.events.ListDue(ctx, 100)
+	if err != nil {
+		s.logger.Error("failed to list due deliveries", "error", err)
+		return
+	}
+	for _, ev := range due {
+		ep, err := s.endpoints.GetByID(ctx, ev.EndpointID)
+		if err != nil || ep.IsPaused || !s.hub.HasClients(ep.Slug) {
+			continue
+		}
+		s.forwardEvent(ep, ev)
+	}
+}
+
 func (s *Server) routes() {
 	s.mux.HandleFunc("POST /h/{slug}", s.handleIngest)
-	s.mux.HandleFunc("POST /v1/endpoints", s.admin(s.handleCreateEndpoint))
-	s.mux.HandleFunc("GET /v1/endpoints", s.admin(s.handleListEndpoints))
-	s.mux.HandleFunc("PATCH /v1/endpoints/{id}", s.admin(s.handlePatchEndpoint))
-	s.mux.HandleFunc("DELETE /v1/endpoints/{id}", s.admin(s.handleDeleteEndpoint))
-	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events", s.admin(s.handleListEvents))
-	s.mux.HandleFunc("POST /v1/endpoints/{slug}/test", s.admin(s.handleTestEvent))
-	s.mux.HandleFunc("GET /v1/events/{id}", s.admin(s.handleGetEvent))
-	s.mux.HandleFunc("DELETE /v1/events/{id}", s.admin(s.handleDeleteEvent))
-	s.mux.HandleFunc("POST /v1/events/{id}/replay", s.admin(s.handleReplayEvent))
+	s.mux.HandleFunc("POST /v1/auth/signup", s.handleSignup)
+	s.mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	s.mux.HandleFunc("GET /v1/auth/me", s.handleMe)
+	s.mux.HandleFunc("POST /v1/endpoints/claim", s.handleClaimEndpoints)
+	s.mux.HandleFunc("GET /v1/organizations", s.handleListOrganizations)
+	s.mux.HandleFunc("GET /v1/organizations/{id}/members", s.handleListOrganizationMembers)
+	s.mux.HandleFunc("POST /v1/organizations/{id}/invitations", s.handleCreateInvitation)
+	s.mux.HandleFunc("PATCH /v1/organizations/{id}/members/{userID}", s.handleSetOrganizationMemberRole)
+	s.mux.HandleFunc("POST /v1/invitations/accept", s.handleAcceptInvitation)
+	s.mux.HandleFunc("POST /v1/organizations/{id}/workspaces", s.handleCreateWorkspace)
+	s.mux.HandleFunc("GET /v1/organizations/{id}/workspaces", s.handleListWorkspaces)
+	s.mux.HandleFunc("PATCH /v1/workspaces/{id}", s.handleUpdateWorkspace)
+	s.mux.HandleFunc("DELETE /v1/workspaces/{id}", s.handleDeleteWorkspace)
+	s.mux.HandleFunc("POST /v1/workspaces/{id}/environments", s.handleCreateEnvironment)
+	s.mux.HandleFunc("GET /v1/workspaces/{id}/environments", s.handleListEnvironments)
+	s.mux.HandleFunc("DELETE /v1/environments/{id}", s.handleDeleteEnvironment)
+
+	s.mux.HandleFunc("GET /v1/admin/metrics", s.adminOnly(s.handleAdminMetrics))
+	s.mux.HandleFunc("GET /v1/admin/users", s.adminOnly(s.handleAdminUsers))
+	s.mux.HandleFunc("POST /v1/admin/users/{id}/impersonate", s.adminOnly(s.handleAdminImpersonate))
+	s.mux.HandleFunc("GET /v1/admin/config", s.adminOnly(s.handleAdminGetConfig))
+	s.mux.HandleFunc("PATCH /v1/admin/config", s.adminOnly(s.handleAdminPatchConfig))
+	s.mux.HandleFunc("GET /v1/admin/endpoints", s.adminOnly(s.handleAdminEndpoints))
+
+	s.mux.HandleFunc("POST /v1/endpoints", s.handleCreateEndpoint)
+	s.mux.HandleFunc("GET /v1/endpoints", s.handleListEndpoints)
+	s.mux.HandleFunc("GET /v1/endpoints/{slug}", s.handleGetEndpointBySlug)
+	s.mux.HandleFunc("PATCH /v1/endpoints/{id}", s.handlePatchEndpoint)
+	s.mux.HandleFunc("DELETE /v1/endpoints/{id}", s.handleDeleteEndpoint)
+	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events", s.handleListEvents)
+	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events/search", s.handleSearchEvents)
+	s.mux.HandleFunc("GET /v1/endpoints/{id}/ip-rules", s.handleListIPRules)
+	s.mux.HandleFunc("PUT /v1/endpoints/{id}/ip-rules", s.handleReplaceIPRules)
+	s.mux.HandleFunc("POST /v1/endpoints/{slug}/test", s.handleTestEvent)
+	s.mux.HandleFunc("GET /v1/events/{id}", s.handleGetEvent)
+	s.mux.HandleFunc("GET /v1/events/{id}/timeline", s.handleEventTimeline)
+	s.mux.HandleFunc("DELETE /v1/events/{id}", s.handleDeleteEvent)
+	s.mux.HandleFunc("POST /v1/events/{id}/replay", s.handleReplayEvent)
+	s.mux.HandleFunc("GET /v1/endpoints/{slug}/dead-letters", s.handleListDeadLetters)
+	s.mux.HandleFunc("POST /v1/endpoints/{slug}/dead-letters/discard", s.handleDiscardDeadLetters)
+	s.mux.HandleFunc("POST /v1/endpoints/{slug}/dead-letters/requeue", s.handleRequeueDeadLetters)
 	s.mux.HandleFunc("GET /v1/bridge", s.handleBridge)
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+}
+
+func (s *Server) extractClaims(r *http.Request) *auth.Claims {
+	if s.users == nil {
+		return nil
+	}
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		return nil
+	}
+	token := strings.TrimPrefix(authHeader, "Bearer ")
+	claims, err := s.users.ParseToken(token)
+	if err != nil {
+		return nil
+	}
+	return &claims
+}
+
+func (s *Server) isSuperAdmin(r *http.Request) bool {
+	claims := s.extractClaims(r)
+	if claims != nil {
+		return claims.Role == auth.RoleSuperAdmin
+	}
+	if s.adminKey != "" {
+		given := []byte(r.Header.Get(adminHeaderKey))
+		if len(given) > 0 {
+			expected := []byte(s.adminKey)
+			return subtle.ConstantTimeCompare(given, expected) == 1
+		}
+	}
+	return false
+}
+
+func (s *Server) canMutateEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
+	if s.isSuperAdmin(r) {
+		return true
+	}
+	claims := s.extractClaims(r)
+	if claims != nil && ep.UserID != nil && claims.UserID == *ep.UserID {
+		return true
+	}
+	token := r.Header.Get(endpointTokenHeaderKey)
+	if token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(ep.SecretKey)) == 1 {
+		return true
+	}
+	deviceID := r.Header.Get(deviceIDHeaderKey)
+	if ep.UserID == nil && deviceID != "" && ep.DeviceID != "" && deviceID == ep.DeviceID {
+		return true
+	}
+	if claims != nil && ep.WorkspaceID != nil && s.organizations != nil {
+		_, role, err := s.organizations.WorkspaceBelongsToUser(r.Context(), *ep.WorkspaceID, claims.UserID)
+		if err == nil && (role == organization.RoleOwner || role == organization.RoleAdmin || role == organization.RoleDeveloper) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) canAccessEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
+	if s.canMutateEndpoint(r, ep) {
+		return true
+	}
+	if ep.Visibility == endpoint.VisibilityPublic {
+		return true
+	}
+	claims := s.extractClaims(r)
+	if claims != nil && ep.WorkspaceID != nil && s.organizations != nil {
+		if _, _, err := s.organizations.WorkspaceBelongsToUser(r.Context(), *ep.WorkspaceID, claims.UserID); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isSuperAdmin(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -140,16 +382,6 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(adminHeaderKey) != s.adminKey {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next(w, r)
-	}
-}
-
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -160,7 +392,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			if reqHeaders != "" {
 				w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
 			} else {
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key, *")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key, X-Endpoint-Token, X-Device-ID, Authorization, *")
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
@@ -171,6 +403,573 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
+	if s.users == nil {
+		writeError(w, http.StatusNotImplemented, "auth not enabled")
+		return
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	role := auth.RoleUser
+	adminCount, _ := s.users.CountSuperAdmins(r.Context())
+	if adminCount == 0 {
+		role = auth.RoleSuperAdmin
+	} else if body.Role == auth.RoleSuperAdmin {
+		writeError(w, http.StatusForbidden, "only one super admin allowed in system")
+		return
+	}
+	u, err := s.users.CreateUser(r.Context(), body.Email, body.Password, role)
+	if err != nil {
+		if errors.Is(err, auth.ErrDuplicateEmail) {
+			writeError(w, http.StatusConflict, "email already registered")
+			return
+		}
+		if errors.Is(err, auth.ErrSuperAdminExists) {
+			writeError(w, http.StatusForbidden, "only one super admin allowed in system")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "failed to register user: min 6 chars password")
+		return
+	}
+	if s.organizations != nil {
+		if _, _, _, err := s.organizations.ProvisionPersonal(r.Context(), u.ID, u.Email); err != nil {
+			s.logger.Error("failed to provision personal organization", "error", err, "user_id", u.ID)
+			writeError(w, http.StatusInternalServerError, "failed to provision personal workspace")
+			return
+		}
+	}
+	_, token, err := s.users.Authenticate(r.Context(), body.Email, body.Password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to authenticate after signup")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"user":  u,
+		"token": token,
+	})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if s.users == nil {
+		writeError(w, http.StatusNotImplemented, "auth not enabled")
+		return
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	u, token, err := s.users.Authenticate(r.Context(), body.Email, body.Password)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":  u,
+		"token": token,
+	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	claims := s.extractClaims(r)
+	if claims == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	u, err := s.users.GetByID(r.Context(), claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":           u,
+		"claims":         claims,
+		"is_impersonate": claims.IsImpersonated,
+	})
+}
+
+func (s *Server) handleClaimEndpoints(w http.ResponseWriter, r *http.Request) {
+	claims := s.extractClaims(r)
+	if claims == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	deviceID := r.Header.Get(deviceIDHeaderKey)
+	if deviceID == "" {
+		writeError(w, http.StatusBadRequest, "X-Device-ID required")
+		return
+	}
+	claimed, err := s.endpoints.ClaimDeviceEndpoints(r.Context(), deviceID, claims.UserID)
+	if err != nil {
+		s.logger.Error("failed to claim endpoints", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to claim endpoints")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"claimed": claimed})
+}
+
+func (s *Server) requireOrganizationRole(r *http.Request, orgID uuid.UUID, allowed ...string) (*auth.Claims, bool) {
+	if s.isSuperAdmin(r) {
+		return s.extractClaims(r), true
+	}
+	claims := s.extractClaims(r)
+	if claims == nil || s.organizations == nil {
+		return nil, false
+	}
+	role, err := s.organizations.RoleForUser(r.Context(), orgID, claims.UserID)
+	if err != nil {
+		return nil, false
+	}
+	for _, candidate := range allowed {
+		if role == candidate {
+			return claims, true
+		}
+	}
+	return nil, false
+}
+
+// requireWorkspaceRole resolves a workspace to its organization and delegates
+// to requireOrganizationRole, additionally returning the resolved org id so
+// callers can audit against it.
+func (s *Server) requireWorkspaceRole(r *http.Request, workspaceID uuid.UUID, allowed ...string) (*auth.Claims, uuid.UUID, bool) {
+	if s.organizations == nil {
+		return nil, uuid.Nil, false
+	}
+	ws, err := s.organizations.GetWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		return nil, uuid.Nil, false
+	}
+	claims, ok := s.requireOrganizationRole(r, ws.OrganizationID, allowed...)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	return claims, ws.OrganizationID, true
+}
+
+func (s *Server) handleListOrganizations(w http.ResponseWriter, r *http.Request) {
+	claims := s.extractClaims(r)
+	if claims == nil || s.organizations == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	items, err := s.organizations.ListForUser(r.Context(), claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list organizations")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"organizations": items})
+}
+
+func (s *Server) handleListOrganizationMembers(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	if _, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.organizations.ListMembers(r.Context(), orgID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list members")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": items})
+}
+
+func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ws, err := s.organizations.CreateWorkspace(r.Context(), orgID, body.Name)
+	if err != nil {
+		if errors.Is(err, organization.ErrDuplicateName) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.created", "workspace", &ws.ID, "")
+	writeJSON(w, http.StatusCreated, map[string]any{"workspace": ws})
+}
+
+func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	if _, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.organizations.ListWorkspaces(r.Context(), orgID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list workspaces")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workspaces": items})
+}
+
+func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Name           *string `json:"name"`
+		RetentionHours *int    `json:"retention_hours"`
+		ClearRetention bool    `json:"clear_retention"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ws, err := s.organizations.UpdateWorkspace(r.Context(), workspaceID, organization.UpdateWorkspaceInput{
+		Name:           body.Name,
+		RetentionHours: body.RetentionHours,
+		ClearRetention: body.ClearRetention,
+	})
+	if err != nil {
+		if errors.Is(err, organization.ErrDuplicateName) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.updated", "workspace", &ws.ID, "")
+	writeJSON(w, http.StatusOK, map[string]any{"workspace": ws})
+}
+
+func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.organizations.DeleteWorkspace(r.Context(), workspaceID); err != nil {
+		if errors.Is(err, organization.ErrWorkspaceNotEmpty) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.deleted", "workspace", &workspaceID, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	env, err := s.organizations.CreateEnvironment(r.Context(), workspaceID, body.Name)
+	if err != nil {
+		if errors.Is(err, organization.ErrDuplicateName) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "environment.created", "environment", &env.ID, "")
+	writeJSON(w, http.StatusCreated, map[string]any{"environment": env})
+}
+
+func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	if _, _, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.organizations.ListEnvironments(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list environments")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"environments": items})
+}
+
+func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request) {
+	environmentID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid environment id")
+		return
+	}
+	workspaceID, err := s.organizations.WorkspaceIDForEnvironment(r.Context(), environmentID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "environment not found")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.organizations.DeleteEnvironment(r.Context(), environmentID); err != nil {
+		if errors.Is(err, organization.ErrWorkspaceNotEmpty) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "environment.deleted", "environment", &environmentID, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	invite, token, err := s.organizations.CreateInvitation(r.Context(), orgID, claims.UserID, body.Role)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "invitation.created", "organization_invitation", &invite.ID, "")
+	writeJSON(w, http.StatusCreated, map[string]any{"invitation": invite, "token": token})
+}
+
+func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) {
+	claims := s.extractClaims(r)
+	if claims == nil || s.organizations == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Token) == "" {
+		writeError(w, http.StatusBadRequest, "invite token required")
+		return
+	}
+	orgID, err := s.organizations.AcceptInvitation(r.Context(), body.Token, claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid or expired invitation")
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "invitation.accepted", "organization", &orgID, "")
+	writeJSON(w, http.StatusOK, map[string]any{"organization_id": orgID})
+}
+
+func (s *Server) handleSetOrganizationMemberRole(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	userID, err := uuid.Parse(r.PathValue("userID"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var body struct {
+		Role   string `json:"role"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.organizations.SetMemberRole(r.Context(), orgID, userID, body.Role); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "member.role_changed", "organization_member", &userID, body.Reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminMetrics(w http.ResponseWriter, r *http.Request) {
+	if s.metrics == nil {
+		writeError(w, http.StatusNotImplemented, "metrics not enabled")
+		return
+	}
+	m, err := s.metrics.Collect(r.Context())
+	if err != nil {
+		s.logger.Error("failed to collect metrics", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to collect metrics")
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
+	if s.users == nil {
+		writeError(w, http.StatusNotImplemented, "users not enabled")
+		return
+	}
+	users, err := s.users.ListUsers(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list users")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (s *Server) handleAdminImpersonate(w http.ResponseWriter, r *http.Request) {
+	claims := s.extractClaims(r)
+	targetID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var (
+		target  auth.User
+		token   string
+		actorID *uuid.UUID
+		reason  string
+	)
+	if claims != nil {
+		target, token, err = s.users.Impersonate(r.Context(), claims.UserID, targetID)
+		actorID = &claims.UserID
+	} else {
+		// Reached only via adminOnly's X-Admin-Key check.
+		target, token, err = s.users.ImpersonateAsSystem(r.Context(), targetID)
+		reason = "admin_api_key"
+	}
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, auth.ErrForbidden):
+			status = http.StatusForbidden
+		case errors.Is(err, auth.ErrNotFound):
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), nil, actorID, "user.impersonated", "user", &targetID, reason)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"target_user": target,
+		"token":       token,
+	})
+}
+
+func (s *Server) handleAdminGetConfig(w http.ResponseWriter, r *http.Request) {
+	if s.system == nil {
+		writeError(w, http.StatusNotImplemented, "system configs not enabled")
+		return
+	}
+	configs, err := s.system.List(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list configs")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"configs": configs})
+}
+
+func (s *Server) handleAdminPatchConfig(w http.ResponseWriter, r *http.Request) {
+	if s.system == nil {
+		writeError(w, http.StatusNotImplemented, "system configs not enabled")
+		return
+	}
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	for k, v := range body {
+		if err := s.system.Set(r.Context(), k, v); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to set config "+k)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
+	list, err := s.endpoints.ListAll(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list all endpoints")
+		return
+	}
+	type item struct {
+		endpoint.Endpoint
+		PublicURL string `json:"public_url"`
+	}
+	out := make([]item, 0, len(list))
+	for _, ep := range list {
+		out = append(out, item{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 }
 
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +984,42 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	if ep.IsPaused {
+		message := ep.MaintenanceReason
+		if message == "" {
+			message = "endpoint is under maintenance"
+		}
+		writeError(w, http.StatusServiceUnavailable, message)
+		return
+	}
+	requestIP := clientIP(r)
+	permitted, err := s.endpoints.PermitsIP(r.Context(), ep.ID, requestIP)
+	if err != nil {
+		s.logger.Error("failed to evaluate endpoint IP rules", "error", err, "endpoint_id", ep.ID)
+		writeError(w, http.StatusInternalServerError, "failed to evaluate endpoint access rules")
+		return
+	}
+	if !permitted {
+		writeError(w, http.StatusForbidden, "source IP is not permitted")
+		return
+	}
+	if ep.RateLimitPerMinute != nil {
+		withinLimit, err := s.endpoints.ConsumeRateLimit(r.Context(), ep.ID, *ep.RateLimitPerMinute)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to apply endpoint rate limit")
+			return
+		}
+		if !withinLimit {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "endpoint rate limit exceeded")
+			return
+		}
+	}
+	bodyLimit := s.maxBodyBytes
+	if ep.MaxBodyBytes != nil && *ep.MaxBodyBytes > 0 && *ep.MaxBodyBytes < bodyLimit {
+		bodyLimit = *ep.MaxBodyBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
@@ -205,22 +1039,70 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		QueryParams: flattenQuery(r.URL.Query()),
 		RawBody:     raw,
 		ContentType: r.Header.Get("Content-Type"),
-		IPAddress:   clientIP(r),
+		IPAddress:   requestIP,
 	})
 	if err != nil {
 		s.logger.Error("failed to store event", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to store event")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{
-		"event_id": ev.ID.String(),
-		"status":   "accepted",
-	})
-	s.forwardEvent(ep, ev)
+	var bodyResponse []byte
+	if ep.CustomResponseBody != "" && ep.CustomResponseBody != `{"status":"accepted"}` {
+		bodyResponse = []byte(ep.CustomResponseBody)
+	} else {
+		bodyResponse = []byte(`{"event_id":"` + ev.ID.String() + `","status":"accepted"}`)
+	}
+	code := ep.CustomResponseCode
+	if code <= 0 {
+		code = http.StatusAccepted
+	}
+	if ep.ResponseMode == "wait_for_forward" && strings.TrimSpace(ep.ForwardTo) != "" {
+		waiter := s.registerWaiter(ev.ID)
+		sent := s.forwardEvent(ep, ev)
+		if sent {
+			select {
+			case ack := <-waiter:
+				if ack.Error == "" && ack.StatusCode > 0 && ack.StatusCode < 400 {
+					for k, v := range ack.Headers {
+						if isForwardResponseHeaderAllowed(k) {
+							w.Header().Set(k, v)
+						}
+					}
+					w.WriteHeader(ack.StatusCode)
+					_, _ = w.Write([]byte(ack.Body))
+					s.unregisterWaiter(ev.ID)
+					return
+				}
+			case <-time.After(10 * time.Second):
+			}
+		}
+		s.unregisterWaiter(ev.ID)
+	} else {
+		s.forwardEvent(ep, ev)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_, _ = w.Write(bodyResponse)
 }
 
-func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) {
+func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) bool {
 	ctx := context.Background()
+	if ep.StrictOrdering {
+		hasOlder, err := s.events.HasOlderInFlight(ctx, ep.ID, ev.ReceivedAt)
+		if err != nil {
+			s.logger.Error("failed to check for older in-flight events", "error", err, "event_id", ev.ID)
+		} else if hasOlder {
+			if err := s.events.MarkQueued(ctx, ev.ID, "waiting for prior delivery (strict ordering)"); err != nil {
+				s.logger.Error("failed to mark queued", "error", err, "event_id", ev.ID)
+			}
+			s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
+				EventID:          ev.ID,
+				ForwardingStatus: event.StatusQueued,
+				AttemptCount:     ev.AttemptCount,
+			})
+			return false
+		}
+	}
 	if strings.TrimSpace(ep.ForwardTo) == "" {
 		if err := s.events.MarkInspectOnly(ctx, ev.ID, "forward_to not set — event stored for inspection only"); err != nil {
 			s.logger.Error("failed to mark inspect-only", "error", err, "event_id", ev.ID)
@@ -231,7 +1113,7 @@ func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) {
 			AttemptCount:     ev.AttemptCount,
 			LastError:        strPtr("forward_to not set — event stored for inspection only"),
 		})
-		return
+		return false
 	}
 	if err := s.events.MarkForwarding(ctx, ev.ID); err != nil {
 		s.logger.Error("failed to mark forwarding", "error", err, "event_id", ev.ID)
@@ -261,32 +1143,80 @@ func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) {
 		ForwardingStatus: status,
 		AttemptCount:     ev.AttemptCount,
 	})
+	return sent > 0
 }
 
 func strPtr(v string) *string {
 	return &v
 }
 
+func (s *Server) registerWaiter(eventID uuid.UUID) chan bridge.AckFrame {
+	s.waitersMu.Lock()
+	defer s.waitersMu.Unlock()
+	ch := make(chan bridge.AckFrame, 1)
+	s.waiters[eventID] = ch
+	return ch
+}
+
+func (s *Server) unregisterWaiter(eventID uuid.UUID) {
+	s.waitersMu.Lock()
+	delete(s.waiters, eventID)
+	s.waitersMu.Unlock()
+}
+
+func (s *Server) deliverWaiter(ack bridge.AckFrame) {
+	s.waitersMu.Lock()
+	ch := s.waiters[ack.EventID]
+	s.waitersMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- ack:
+	default:
+	}
+}
+
+func isForwardResponseHeaderAllowed(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade", "proxy-authenticate", "proxy-authorization", "te", "trailer":
+		return false
+	default:
+		return key != ""
+	}
+}
+
 func (s *Server) handleAck(ack bridge.AckFrame, forwardTo string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ackedEvent, err := s.events.GetByID(ctx, ack.EventID)
+	if err != nil {
+		s.logger.Error("failed to resolve event for acknowledgement", "error", err, "event_id", ack.EventID)
+		return
+	}
+	ep, err := s.endpoints.GetByID(ctx, ackedEvent.EndpointID)
+	if err != nil {
+		s.logger.Error("failed to resolve endpoint for acknowledgement", "error", err, "event_id", ack.EventID)
+		return
+	}
 	updated, err := s.events.RecordAck(ctx, event.AckInput{
-		EventID:        ack.EventID,
-		EndpointTarget: forwardTo,
-		StatusCode:     ack.StatusCode,
-		Headers:        ack.Headers,
-		Body:           ack.Body,
-		DurationMs:     ack.DurationMs,
-		Error:          ack.Error,
+		EventID:                ack.EventID,
+		EndpointTarget:         forwardTo,
+		StatusCode:             ack.StatusCode,
+		Headers:                ack.Headers,
+		Body:                   ack.Body,
+		DurationMs:             ack.DurationMs,
+		Error:                  ack.Error,
+		RetryMaxAttempts:       ep.RetryMaxAttempts,
+		RetryWindowHours:       ep.RetryWindowHours,
+		RetryInitialDelaySecs:  ep.RetryInitialDelaySecs,
+		RetryBackoffMultiplier: ep.RetryBackoffMultiplier,
 	})
 	if err != nil {
 		s.logger.Error("failed to record ack", "error", err, "event_id", ack.EventID)
 		return
 	}
-	ep, err := s.endpoints.GetByID(ctx, updated.EndpointID)
-	if err != nil {
-		return
-	}
+	s.deliverWaiter(ack)
 	s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
 		EventID:          updated.ID,
 		ForwardingStatus: updated.ForwardingStatus,
@@ -325,8 +1255,12 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid bridge credentials")
 		return
 	}
-	if ep.SecretKey != token {
+	if subtle.ConstantTimeCompare([]byte(ep.SecretKey), []byte(token)) != 1 {
 		writeError(w, http.StatusUnauthorized, "invalid bridge credentials")
+		return
+	}
+	if ep.Visibility == endpoint.VisibilityPrivate && !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "private endpoint requires authentication")
 		return
 	}
 	s.hub.ServeWS(w, r, ep.Slug, ep.ForwardTo)
@@ -334,9 +1268,14 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name      string `json:"name"`
-		Slug      string `json:"slug"`
-		ForwardTo string `json:"forward_to"`
+		Name               string     `json:"name"`
+		Slug               string     `json:"slug"`
+		ForwardTo          string     `json:"forward_to"`
+		Visibility         string     `json:"visibility"`
+		CustomResponseCode int        `json:"custom_response_code"`
+		CustomResponseBody string     `json:"custom_response_body"`
+		WorkspaceID        *uuid.UUID `json:"workspace_id"`
+		EnvironmentID      *uuid.UUID `json:"environment_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -346,10 +1285,70 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
+	claims := s.extractClaims(r)
+	var userID *uuid.UUID
+	if claims != nil {
+		if s.users != nil {
+			if _, err := s.users.GetByID(r.Context(), claims.UserID); err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid or expired session token")
+				return
+			}
+		}
+		userID = &claims.UserID
+	}
+	deviceID := r.Header.Get(deviceIDHeaderKey)
+	vis := endpoint.VisibilityPublic
+	if body.Visibility == endpoint.VisibilityPrivate {
+		if userID == nil && !s.isSuperAdmin(r) {
+			writeError(w, http.StatusUnauthorized, "private endpoint requires user authentication")
+			return
+		}
+		vis = endpoint.VisibilityPrivate
+	}
+
+	var workspaceID, environmentID *uuid.UUID
+	if claims != nil && s.organizations != nil {
+		if body.WorkspaceID != nil {
+			_, role, err := s.organizations.WorkspaceBelongsToUser(r.Context(), *body.WorkspaceID, claims.UserID)
+			if err != nil || (role != organization.RoleOwner && role != organization.RoleAdmin && role != organization.RoleDeveloper) {
+				writeError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			workspaceID = body.WorkspaceID
+			if body.EnvironmentID != nil {
+				ok, err := s.organizations.EnvironmentBelongsToWorkspace(r.Context(), *body.EnvironmentID, *body.WorkspaceID)
+				if err != nil || !ok {
+					writeError(w, http.StatusBadRequest, "environment does not belong to workspace")
+					return
+				}
+				environmentID = body.EnvironmentID
+			} else {
+				envs, err := s.organizations.ListEnvironments(r.Context(), *body.WorkspaceID)
+				if err == nil && len(envs) > 0 {
+					environmentID = &envs[0].ID
+				}
+			}
+		} else {
+			ws, env, err := s.organizations.ResolveDefaultScope(r.Context(), claims.UserID)
+			if err == nil {
+				workspaceID = &ws
+				environmentID = &env
+			}
+		}
+	}
+
 	ep, err := s.endpoints.Create(r.Context(), endpoint.CreateInput{
-		Name:      body.Name,
-		Slug:      body.Slug,
-		ForwardTo: strings.TrimSpace(body.ForwardTo),
+		Name:               body.Name,
+		Slug:               body.Slug,
+		ForwardTo:          strings.TrimSpace(body.ForwardTo),
+		UserID:             userID,
+		DeviceID:           deviceID,
+		Visibility:         vis,
+		CustomResponseCode: body.CustomResponseCode,
+		CustomResponseBody: body.CustomResponseBody,
+		WorkspaceID:        workspaceID,
+		EnvironmentID:      environmentID,
+		CreatedByUserID:    userID,
 	})
 	if err != nil {
 		s.logger.Error("failed to create endpoint", "error", err)
@@ -363,7 +1362,69 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
-	list, err := s.endpoints.List(r.Context())
+	var list []endpoint.Endpoint
+	var err error
+	claims := s.extractClaims(r)
+	deviceID := r.Header.Get(deviceIDHeaderKey)
+
+	if wsParam := r.URL.Query().Get("workspace_id"); wsParam != "" {
+		workspaceID, perr := uuid.Parse(wsParam)
+		if perr != nil {
+			writeError(w, http.StatusBadRequest, "invalid workspace_id")
+			return
+		}
+		if !s.isSuperAdmin(r) {
+			if claims == nil || s.organizations == nil {
+				writeError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			if _, _, werr := s.organizations.WorkspaceBelongsToUser(r.Context(), workspaceID, claims.UserID); werr != nil {
+				writeError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+		}
+		var environmentID *uuid.UUID
+		if envParam := r.URL.Query().Get("environment_id"); envParam != "" {
+			parsed, perr := uuid.Parse(envParam)
+			if perr != nil {
+				writeError(w, http.StatusBadRequest, "invalid environment_id")
+				return
+			}
+			environmentID = &parsed
+		}
+		list, err = s.endpoints.ListByWorkspaceAndEnvironment(r.Context(), workspaceID, environmentID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list endpoints")
+			return
+		}
+		type item struct {
+			endpoint.Endpoint
+			PublicURL string `json:"public_url"`
+		}
+		out := make([]item, 0, len(list))
+		for _, ep := range list {
+			out = append(out, item{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
+		return
+	}
+
+	if s.isSuperAdmin(r) {
+		list, err = s.endpoints.ListAll(r.Context())
+	} else if claims != nil {
+		if deviceID != "" {
+			list, err = s.endpoints.ListByUserAndDevice(r.Context(), claims.UserID, deviceID)
+		} else {
+			list, err = s.endpoints.ListByUser(r.Context(), claims.UserID)
+		}
+	} else {
+		if deviceID != "" {
+			list, err = s.endpoints.ListByDevice(r.Context(), deviceID)
+		} else {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 		return
@@ -379,37 +1440,106 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 }
 
+func (s *Server) handleGetEndpointBySlug(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	ep, err := s.endpoints.GetBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"endpoint":   ep,
+		"public_url": s.publicBase + "/h/" + ep.Slug,
+	})
+}
+
 func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	var body struct {
-		Name      *string `json:"name"`
-		ForwardTo *string `json:"forward_to"`
-		IsActive  *bool   `json:"is_active"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	ep, err := s.endpoints.Update(r.Context(), id, endpoint.UpdateInput{
-		Name:      body.Name,
-		ForwardTo: body.ForwardTo,
-		IsActive:  body.IsActive,
-	})
+	ep, err := s.endpoints.GetByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, endpoint.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "endpoint not found")
 			return
 		}
+		writeError(w, http.StatusInternalServerError, "failed to resolve endpoint")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Name                   *string    `json:"name"`
+		ForwardTo              *string    `json:"forward_to"`
+		IsActive               *bool      `json:"is_active"`
+		Visibility             *string    `json:"visibility"`
+		CustomResponseCode     *int       `json:"custom_response_code"`
+		CustomResponseBody     *string    `json:"custom_response_body"`
+		IsPaused               *bool      `json:"is_paused"`
+		MaintenanceReason      *string    `json:"maintenance_reason"`
+		MaxBodyBytes           *int64     `json:"max_body_bytes"`
+		RateLimitPerMinute     *int       `json:"rate_limit_per_minute"`
+		ResponseMode           *string    `json:"response_mode"`
+		RetentionHours         *int       `json:"retention_hours"`
+		RetryMaxAttempts       *int       `json:"retry_max_attempts"`
+		RetryWindowHours       *int       `json:"retry_window_hours"`
+		RetryInitialDelaySecs  *int       `json:"retry_initial_delay_seconds"`
+		RetryBackoffMultiplier *float64   `json:"retry_backoff_multiplier"`
+		StrictOrdering         *bool      `json:"strict_ordering"`
+		DeliveryReceiverUserID *uuid.UUID `json:"delivery_receiver_user_id"`
+		EnvironmentID          *uuid.UUID `json:"environment_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if body.EnvironmentID != nil {
+		if ep.WorkspaceID == nil || s.organizations == nil {
+			writeError(w, http.StatusBadRequest, "endpoint has no workspace to move within")
+			return
+		}
+		ok, err := s.organizations.EnvironmentBelongsToWorkspace(r.Context(), *body.EnvironmentID, *ep.WorkspaceID)
+		if err != nil || !ok {
+			writeError(w, http.StatusBadRequest, "environment does not belong to this endpoint's workspace")
+			return
+		}
+	}
+	updated, err := s.endpoints.Update(r.Context(), id, endpoint.UpdateInput{
+		Name:                   body.Name,
+		ForwardTo:              body.ForwardTo,
+		IsActive:               body.IsActive,
+		Visibility:             body.Visibility,
+		CustomResponseCode:     body.CustomResponseCode,
+		CustomResponseBody:     body.CustomResponseBody,
+		IsPaused:               body.IsPaused,
+		MaintenanceReason:      body.MaintenanceReason,
+		MaxBodyBytes:           body.MaxBodyBytes,
+		RateLimitPerMinute:     body.RateLimitPerMinute,
+		ResponseMode:           body.ResponseMode,
+		RetentionHours:         body.RetentionHours,
+		RetryMaxAttempts:       body.RetryMaxAttempts,
+		RetryWindowHours:       body.RetryWindowHours,
+		RetryInitialDelaySecs:  body.RetryInitialDelaySecs,
+		RetryBackoffMultiplier: body.RetryBackoffMultiplier,
+		StrictOrdering:         body.StrictOrdering,
+		DeliveryReceiverUserID: body.DeliveryReceiverUserID,
+		EnvironmentID:          body.EnvironmentID,
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update endpoint")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   ep,
-		"public_url": s.publicBase + "/h/" + ep.Slug,
+		"endpoint":   updated,
+		"public_url": s.publicBase + "/h/" + updated.Slug,
 	})
 }
 
@@ -419,11 +1549,20 @@ func (s *Server) handleDeleteEndpoint(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.endpoints.Delete(r.Context(), id); err != nil {
+	ep, err := s.endpoints.GetByID(r.Context(), id)
+	if err != nil {
 		if errors.Is(err, endpoint.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "endpoint not found")
 			return
 		}
+		writeError(w, http.StatusInternalServerError, "failed to resolve endpoint")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.endpoints.Delete(r.Context(), id); err != nil {
 		s.logger.Error("failed to delete endpoint", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete endpoint")
 		return
@@ -438,6 +1577,10 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "endpoint not found")
 		return
 	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	if limit <= 0 {
@@ -449,6 +1592,200 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": list})
+}
+
+func (s *Server) handleListDeadLetters(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if limit <= 0 {
+		limit = defaultEventPageSize
+	}
+	list, err := s.events.ListDeadLettered(r.Context(), ep.ID, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list dead-lettered events")
+		return
+	}
+	total, err := s.events.CountDeadLettered(r.Context(), ep.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to count dead-lettered events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": list, "total": total})
+}
+
+func (s *Server) handleDiscardDeadLetters(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		EventIDs []uuid.UUID `json:"event_ids"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	n, err := s.events.DiscardDeadLettered(r.Context(), ep.ID, body.EventIDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to discard dead-lettered events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"discarded": n})
+}
+
+func (s *Server) handleRequeueDeadLetters(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		EventIDs []uuid.UUID `json:"event_ids"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	n, err := s.events.RequeueDeadLettered(r.Context(), ep.ID, body.EventIDs, ep.RetryWindowHours)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to requeue dead-lettered events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requeued": n})
+}
+
+func (s *Server) handleSearchEvents(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	q := r.URL.Query()
+	filter := event.SearchFilter{Status: q.Get("status"), Method: q.Get("method"), PayloadQuery: q.Get("payload"), IPAddress: q.Get("ip")}
+	filter.Limit, _ = strconv.Atoi(q.Get("limit"))
+	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
+	if raw := q.Get("event_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid event_id")
+			return
+		}
+		filter.EventID = &id
+	}
+	if raw := q.Get("from"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid from timestamp")
+			return
+		}
+		filter.From = &parsed
+	}
+	if raw := q.Get("to"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid to timestamp")
+			return
+		}
+		filter.To = &parsed
+	}
+	items, err := s.events.SearchByEndpoint(r.Context(), ep.ID, filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to search events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": items})
+}
+
+func (s *Server) handleEventTimeline(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	ev, err := s.events.GetByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "event not found")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), ev.EndpointID)
+	if err != nil || !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.events.ListTimeline(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list event timeline")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"timeline": items})
+}
+
+func (s *Server) handleListIPRules(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	rules, err := s.endpoints.ListIPRules(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list IP rules")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+}
+
+func (s *Server) handleReplaceIPRules(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Rules []endpoint.IPRule `json:"rules"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.endpoints.ReplaceIPRules(r.Context(), id, body.Rules); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": body.Rules})
 }
 
 func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request) {
@@ -466,6 +1803,15 @@ func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to get event")
 		return
 	}
+	ep, err := s.endpoints.GetByID(r.Context(), ev.EndpointID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve parent endpoint")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	attempts, err := s.events.ListAttempts(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get attempts")
@@ -480,11 +1826,25 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.events.Delete(r.Context(), id); err != nil {
+	ev, err := s.events.GetByID(r.Context(), id)
+	if err != nil {
 		if errors.Is(err, event.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "event not found")
 			return
 		}
+		writeError(w, http.StatusInternalServerError, "failed to get event")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), ev.EndpointID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve parent endpoint")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.events.Delete(r.Context(), id); err != nil {
 		s.logger.Error("failed to delete event", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete event")
 		return
@@ -512,6 +1872,10 @@ func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to resolve endpoint")
 		return
 	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]string{
 		"event_id": ev.ID.String(),
 		"status":   "replaying",
@@ -524,6 +1888,10 @@ func (s *Server) handleTestEvent(w http.ResponseWriter, r *http.Request) {
 	ep, err := s.endpoints.GetActiveBySlug(r.Context(), slug)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
 	raw := []byte(testPayloadJSON)

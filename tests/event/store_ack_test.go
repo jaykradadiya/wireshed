@@ -46,8 +46,8 @@ func TestRecordAckAutoAttemptCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first ack: %v", err)
 	}
-	if first.ForwardingStatus != event.StatusQueued {
-		t.Fatalf("after 1st failure want QUEUED, got %s", first.ForwardingStatus)
+	if first.ForwardingStatus != event.StatusRetryScheduled {
+		t.Fatalf("after 1st failure want RETRY_SCHEDULED, got %s", first.ForwardingStatus)
 	}
 	if first.AttemptCount != 1 {
 		t.Fatalf("after 1st failure want attempt_count=1, got %d", first.AttemptCount)
@@ -62,8 +62,8 @@ func TestRecordAckAutoAttemptCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second ack: %v", err)
 	}
-	if second.ForwardingStatus != event.StatusFailed {
-		t.Fatalf("after 2nd failure want FAILED, got %s", second.ForwardingStatus)
+	if second.ForwardingStatus != event.StatusDeadLettered {
+		t.Fatalf("after 2nd failure want DEAD_LETTERED, got %s", second.ForwardingStatus)
 	}
 	if second.AttemptCount != 2 {
 		t.Fatalf("after 2nd failure want attempt_count=2, got %d", second.AttemptCount)
@@ -75,7 +75,7 @@ func TestRecordAckAutoAttemptCap(t *testing.T) {
 	}
 	for _, p := range pending {
 		if p.ID == ev.ID {
-			t.Fatal("terminal FAILED event must not appear in pending list")
+			t.Fatal("terminal DEAD_LETTERED event must not appear in pending list")
 		}
 	}
 

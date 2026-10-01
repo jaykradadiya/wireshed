@@ -5,10 +5,12 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +29,7 @@ import (
 const (
 	adminHeaderKey           = "X-Admin-Key"
 	endpointTokenHeaderKey   = "X-Endpoint-Token"
+	workspaceTokenHeaderKey  = "X-Workspace-Token"
 	deviceIDHeaderKey        = "X-Device-ID"
 	defaultEventPageSize     = 50
 	healthPingTimeout        = 2 * time.Second
@@ -76,6 +79,14 @@ type EventStore interface {
 	CountDeadLettered(ctx context.Context, endpointID uuid.UUID) (int, error)
 	DiscardDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID) (int64, error)
 	RequeueDeadLettered(ctx context.Context, endpointID uuid.UUID, ids []uuid.UUID, windowHours int) (int64, error)
+	CreateReplayJob(ctx context.Context, endpointID uuid.UUID, requestedBy *uuid.UUID, filter event.SearchFilter) (event.ReplayJob, error)
+	GetReplayJob(ctx context.Context, id uuid.UUID) (event.ReplayJob, error)
+	ListReplayJobsForEndpoint(ctx context.Context, endpointID uuid.UUID, limit int) ([]event.ReplayJob, error)
+	ClaimReplayJob(ctx context.Context) (event.ReplayJob, bool, error)
+	NextReplayJobEvents(ctx context.Context, jobID uuid.UUID, limit int) ([]event.Event, error)
+	MarkReplayEventDispatched(ctx context.Context, jobID, eventID uuid.UUID, dispatchErr string) error
+	FinishReplayJob(ctx context.Context, jobID uuid.UUID, status string) error
+	CountPendingReplayJobEvents(ctx context.Context, jobID uuid.UUID) (int, error)
 }
 
 type UserStore interface {
@@ -119,6 +130,16 @@ type OrganizationStore interface {
 	ListEnvironments(ctx context.Context, workspaceID uuid.UUID) ([]organization.Environment, error)
 	DeleteEnvironment(ctx context.Context, environmentID uuid.UUID) error
 	WorkspaceIDForEnvironment(ctx context.Context, environmentID uuid.UUID) (uuid.UUID, error)
+	CreateAPIToken(ctx context.Context, workspaceID, actorID uuid.UUID, name string, scopes []string, endpointIDs []uuid.UUID) (organization.APIToken, string, error)
+	ListAPITokens(ctx context.Context, workspaceID uuid.UUID) ([]organization.APIToken, error)
+	RevokeAPIToken(ctx context.Context, tokenID uuid.UUID) error
+	WorkspaceIDForAPIToken(ctx context.Context, tokenID uuid.UUID) (uuid.UUID, error)
+	ValidateAPIToken(ctx context.Context, raw string) (organization.TokenContext, error)
+	AuditWithInput(ctx context.Context, in organization.AuditInput) error
+	ListAudit(ctx context.Context, orgID uuid.UUID, f organization.AuditFilter) ([]organization.AuditEntry, int, error)
+	GetOrganization(ctx context.Context, orgID uuid.UUID) (organization.Organization, error)
+	SetOrganizationActive(ctx context.Context, orgID uuid.UUID, active bool) error
+	TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID uuid.UUID) error
 }
 
 type Dispatcher interface {
@@ -237,6 +258,56 @@ func (s *Server) processDueDeliveries(ctx context.Context) {
 		}
 		s.forwardEvent(ep, ev)
 	}
+	s.processReplayJobs(ctx)
+}
+
+const replayJobBatchSize = 25
+
+// processReplayJobs claims one pending/running replay job per tick and
+// dispatches a small batch of its events, so a large replay is throttled
+// across ticks instead of saturating a single browser tab's fetch
+// concurrency. strict_ordering is respected via forwardEvent's own guard.
+func (s *Server) processReplayJobs(ctx context.Context) {
+	job, ok, err := s.events.ClaimReplayJob(ctx)
+	if err != nil {
+		s.logger.Error("failed to claim replay job", "error", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	ep, err := s.endpoints.GetByID(ctx, job.EndpointID)
+	if err != nil {
+		_ = s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobFailed)
+		return
+	}
+	if ep.IsPaused || !s.hub.HasClients(ep.Slug) {
+		return
+	}
+	batch, err := s.events.NextReplayJobEvents(ctx, job.ID, replayJobBatchSize)
+	if err != nil {
+		s.logger.Error("failed to list next replay job events", "error", err, "job_id", job.ID)
+		return
+	}
+	for _, ev := range batch {
+		dispatchErr := ""
+		if !s.forwardEvent(ep, ev) {
+			dispatchErr = "no bridge clients connected or waiting for prior delivery"
+		}
+		if err := s.events.MarkReplayEventDispatched(ctx, job.ID, ev.ID, dispatchErr); err != nil {
+			s.logger.Error("failed to mark replay event dispatched", "error", err, "job_id", job.ID)
+		}
+	}
+	pending, err := s.events.CountPendingReplayJobEvents(ctx, job.ID)
+	if err != nil {
+		s.logger.Error("failed to count pending replay job events", "error", err, "job_id", job.ID)
+		return
+	}
+	if pending == 0 {
+		if err := s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobCompleted); err != nil {
+			s.logger.Error("failed to finish replay job", "error", err, "job_id", job.ID)
+		}
+	}
 }
 
 func (s *Server) routes() {
@@ -257,6 +328,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/workspaces/{id}/environments", s.handleCreateEnvironment)
 	s.mux.HandleFunc("GET /v1/workspaces/{id}/environments", s.handleListEnvironments)
 	s.mux.HandleFunc("DELETE /v1/environments/{id}", s.handleDeleteEnvironment)
+	s.mux.HandleFunc("POST /v1/workspaces/{id}/tokens", s.handleCreateWorkspaceToken)
+	s.mux.HandleFunc("GET /v1/workspaces/{id}/tokens", s.handleListWorkspaceTokens)
+	s.mux.HandleFunc("DELETE /v1/workspace-tokens/{id}", s.handleRevokeWorkspaceToken)
+	s.mux.HandleFunc("GET /v1/organizations/{id}/audit-log", s.handleListAuditLog)
+	s.mux.HandleFunc("GET /v1/organizations/{id}", s.handleGetOrganization)
+	s.mux.HandleFunc("POST /v1/organizations/{id}/disable", s.handleDisableOrganization)
+	s.mux.HandleFunc("POST /v1/organizations/{id}/restore", s.handleRestoreOrganization)
+	s.mux.HandleFunc("POST /v1/organizations/{id}/transfer-ownership", s.handleTransferOwnership)
 
 	s.mux.HandleFunc("GET /v1/admin/metrics", s.adminOnly(s.handleAdminMetrics))
 	s.mux.HandleFunc("GET /v1/admin/users", s.adminOnly(s.handleAdminUsers))
@@ -282,6 +361,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}/dead-letters", s.handleListDeadLetters)
 	s.mux.HandleFunc("POST /v1/endpoints/{slug}/dead-letters/discard", s.handleDiscardDeadLetters)
 	s.mux.HandleFunc("POST /v1/endpoints/{slug}/dead-letters/requeue", s.handleRequeueDeadLetters)
+	s.mux.HandleFunc("POST /v1/endpoints/{slug}/replays", s.handleCreateReplayJob)
+	s.mux.HandleFunc("GET /v1/endpoints/{slug}/replays", s.handleListReplayJobs)
+	s.mux.HandleFunc("GET /v1/replays/{id}", s.handleGetReplayJob)
 	s.mux.HandleFunc("GET /v1/bridge", s.handleBridge)
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 }
@@ -300,6 +382,48 @@ func (s *Server) extractClaims(r *http.Request) *auth.Claims {
 		return nil
 	}
 	return &claims
+}
+
+// extractTokenContext resolves an X-Workspace-Token header to its workspace
+// scope. Returns nil if the header is absent or the token is invalid/revoked.
+func (s *Server) extractTokenContext(r *http.Request) *organization.TokenContext {
+	if s.organizations == nil {
+		return nil
+	}
+	token := r.Header.Get(workspaceTokenHeaderKey)
+	if token == "" {
+		return nil
+	}
+	tc, err := s.organizations.ValidateAPIToken(r.Context(), token)
+	if err != nil {
+		return nil
+	}
+	return &tc
+}
+
+func tokenAllows(tc *organization.TokenContext, scope string, endpointID uuid.UUID) bool {
+	if tc == nil {
+		return false
+	}
+	hasScope := false
+	for _, sc := range tc.Scopes {
+		if sc == scope {
+			hasScope = true
+			break
+		}
+	}
+	if !hasScope {
+		return false
+	}
+	if len(tc.EndpointIDs) == 0 {
+		return true
+	}
+	for _, id := range tc.EndpointIDs {
+		if id == endpointID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) isSuperAdmin(r *http.Request) bool {
@@ -339,6 +463,13 @@ func (s *Server) canMutateEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
 			return true
 		}
 	}
+	if ep.WorkspaceID != nil {
+		tc := s.extractTokenContext(r)
+		if tc != nil && tc.WorkspaceID == *ep.WorkspaceID &&
+			(tokenAllows(tc, organization.ScopeEndpointsWrite, ep.ID) || tokenAllows(tc, organization.ScopeEventsWrite, ep.ID)) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -352,6 +483,14 @@ func (s *Server) canAccessEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
 	claims := s.extractClaims(r)
 	if claims != nil && ep.WorkspaceID != nil && s.organizations != nil {
 		if _, _, err := s.organizations.WorkspaceBelongsToUser(r.Context(), *ep.WorkspaceID, claims.UserID); err == nil {
+			return true
+		}
+	}
+	if ep.WorkspaceID != nil {
+		tc := s.extractTokenContext(r)
+		if tc != nil && tc.WorkspaceID == *ep.WorkspaceID &&
+			(tokenAllows(tc, organization.ScopeEndpointsRead, ep.ID) || tokenAllows(tc, organization.ScopeEventsRead, ep.ID) ||
+				tokenAllows(tc, organization.ScopeEndpointsWrite, ep.ID) || tokenAllows(tc, organization.ScopeEventsWrite, ep.ID)) {
 			return true
 		}
 	}
@@ -392,7 +531,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			if reqHeaders != "" {
 				w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
 			} else {
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key, X-Endpoint-Token, X-Device-ID, Authorization, *")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key, X-Endpoint-Token, X-Workspace-Token, X-Device-ID, Authorization, *")
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
@@ -617,7 +756,7 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.created", "workspace", &ws.ID, "")
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &ws.ID, ActorUserID: &claims.UserID, Action: "workspace.created", ResourceType: "workspace", ResourceID: &ws.ID})
 	writeJSON(w, http.StatusCreated, map[string]any{"workspace": ws})
 }
 
@@ -672,7 +811,7 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.updated", "workspace", &ws.ID, "")
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &ws.ID, ActorUserID: &claims.UserID, Action: "workspace.updated", ResourceType: "workspace", ResourceID: &ws.ID})
 	writeJSON(w, http.StatusOK, map[string]any{"workspace": ws})
 }
 
@@ -695,7 +834,7 @@ func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "workspace.deleted", "workspace", &workspaceID, "")
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "workspace.deleted", ResourceType: "workspace", ResourceID: &workspaceID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -726,7 +865,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "environment.created", "environment", &env.ID, "")
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "environment.created", ResourceType: "environment", ResourceID: &env.ID})
 	writeJSON(w, http.StatusCreated, map[string]any{"environment": env})
 }
 
@@ -772,7 +911,226 @@ func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "environment.deleted", "environment", &environmentID, "")
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "environment.deleted", ResourceType: "environment", ResourceID: &environmentID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleCreateWorkspaceToken, handleListWorkspaceTokens, and
+// handleRevokeWorkspaceToken are JWT-only — they always go through
+// requireWorkspaceRole and never consult extractTokenContext, so a workspace
+// token can never mint or manage other workspace tokens.
+func (s *Server) handleCreateWorkspaceToken(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Name        string      `json:"name"`
+		Scopes      []string    `json:"scopes"`
+		EndpointIDs []uuid.UUID `json:"endpoint_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	t, token, err := s.organizations.CreateAPIToken(r.Context(), workspaceID, claims.UserID, body.Name, body.Scopes, body.EndpointIDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "api_token.created", ResourceType: "workspace_api_token", ResourceID: &t.ID})
+	writeJSON(w, http.StatusCreated, map[string]any{"token": t, "secret": token})
+}
+
+func (s *Server) handleListWorkspaceTokens(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	if _, _, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.organizations.ListAPITokens(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list workspace tokens")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": items})
+}
+
+func (s *Server) handleRevokeWorkspaceToken(w http.ResponseWriter, r *http.Request) {
+	tokenID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid token id")
+		return
+	}
+	workspaceID, err := s.organizations.WorkspaceIDForAPIToken(r.Context(), tokenID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "token not found")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.organizations.RevokeAPIToken(r.Context(), tokenID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to revoke workspace token")
+		return
+	}
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "api_token.revoked", ResourceType: "workspace_api_token", ResourceID: &tokenID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListAuditLog(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	if _, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	q := r.URL.Query()
+	var filter organization.AuditFilter
+	if v := q.Get("workspace_id"); v != "" {
+		if id, err := uuid.Parse(v); err == nil {
+			filter.WorkspaceID = &id
+		}
+	}
+	if v := q.Get("actor_user_id"); v != "" {
+		if id, err := uuid.Parse(v); err == nil {
+			filter.ActorUserID = &id
+		}
+	}
+	if v := q.Get("resource_id"); v != "" {
+		if id, err := uuid.Parse(v); err == nil {
+			filter.ResourceID = &id
+		}
+	}
+	filter.ResourceType = q.Get("resource_type")
+	filter.Action = q.Get("action")
+	if v := q.Get("since"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			filter.Since = &t
+		}
+	}
+	if v := q.Get("until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			filter.Until = &t
+		}
+	}
+	filter.Limit, _ = strconv.Atoi(q.Get("limit"))
+	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
+	entries, total, err := s.organizations.ListAudit(r.Context(), orgID, filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list audit log")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total, "limit": filter.Limit, "offset": filter.Offset})
+}
+
+func (s *Server) handleGetOrganization(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	if _, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	org, err := s.organizations.GetOrganization(r.Context(), orgID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "organization not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"organization": org})
+}
+
+func (s *Server) handleDisableOrganization(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := s.organizations.SetOrganizationActive(r.Context(), orgID, false); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "organization.disabled", "organization", &orgID, body.Reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRestoreOrganization(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := s.organizations.SetOrganizationActive(r.Context(), orgID, true); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "organization.restored", "organization", &orgID, body.Reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleTransferOwnership(w http.ResponseWriter, r *http.Request) {
+	orgID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid organization id")
+		return
+	}
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		NewOwnerUserID uuid.UUID `json:"new_owner_user_id"`
+		Reason         string    `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.organizations.TransferOwnership(r.Context(), orgID, claims.UserID, body.NewOwnerUserID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reason := body.Reason
+	if claims.IsImpersonated {
+		reason = strings.TrimSpace(reason + " (performed while impersonating)")
+	}
+	_ = s.organizations.Audit(r.Context(), &orgID, &claims.UserID, "organization.ownership_transferred", "organization", &orgID, reason)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1666,6 +2024,105 @@ func (s *Server) handleRequeueDeadLetters(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"requeued": n})
 }
 
+// parseSearchFilter builds an event.SearchFilter from query parameters,
+// shared by single-event search and bulk replay-job creation.
+func parseSearchFilter(q url.Values) (event.SearchFilter, error) {
+	filter := event.SearchFilter{Status: q.Get("status"), Method: q.Get("method"), PayloadQuery: q.Get("payload"), IPAddress: q.Get("ip")}
+	filter.Limit, _ = strconv.Atoi(q.Get("limit"))
+	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
+	if raw := q.Get("event_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return event.SearchFilter{}, fmt.Errorf("invalid event_id")
+		}
+		filter.EventID = &id
+	}
+	if raw := q.Get("from"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return event.SearchFilter{}, fmt.Errorf("invalid from timestamp")
+		}
+		filter.From = &parsed
+	}
+	if raw := q.Get("to"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return event.SearchFilter{}, fmt.Errorf("invalid to timestamp")
+		}
+		filter.To = &parsed
+	}
+	return filter, nil
+}
+
+func (s *Server) handleCreateReplayJob(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	filter, err := parseSearchFilter(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var requestedBy *uuid.UUID
+	if claims := s.extractClaims(r); claims != nil {
+		requestedBy = &claims.UserID
+	}
+	job, err := s.events.CreateReplayJob(r.Context(), ep.ID, requestedBy, filter)
+	if err != nil {
+		if errors.Is(err, event.ErrReplayCapExceeded) {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("replay filter matches more than %d events; narrow the filter", event.MaxReplayJobEvents))
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create replay job")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"job": job})
+}
+
+func (s *Server) handleListReplayJobs(w http.ResponseWriter, r *http.Request) {
+	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+		return
+	}
+	if !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	jobs, err := s.events.ListReplayJobsForEndpoint(r.Context(), ep.ID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list replay jobs")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+}
+
+func (s *Server) handleGetReplayJob(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	job, err := s.events.GetReplayJob(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "replay job not found")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), job.EndpointID)
+	if err != nil || !s.canAccessEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
 func (s *Server) handleSearchEvents(w http.ResponseWriter, r *http.Request) {
 	ep, err := s.endpoints.GetBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil {
@@ -1676,33 +2133,10 @@ func (s *Server) handleSearchEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	q := r.URL.Query()
-	filter := event.SearchFilter{Status: q.Get("status"), Method: q.Get("method"), PayloadQuery: q.Get("payload"), IPAddress: q.Get("ip")}
-	filter.Limit, _ = strconv.Atoi(q.Get("limit"))
-	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
-	if raw := q.Get("event_id"); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid event_id")
-			return
-		}
-		filter.EventID = &id
-	}
-	if raw := q.Get("from"); raw != "" {
-		parsed, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid from timestamp")
-			return
-		}
-		filter.From = &parsed
-	}
-	if raw := q.Get("to"); raw != "" {
-		parsed, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid to timestamp")
-			return
-		}
-		filter.To = &parsed
+	filter, err := parseSearchFilter(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	items, err := s.events.SearchByEndpoint(r.Context(), ep.ID, filter)
 	if err != nil {
@@ -1872,7 +2306,7 @@ func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to resolve endpoint")
 		return
 	}
-	if !s.canAccessEndpoint(r, ep) {
+	if !s.canMutateEndpoint(r, ep) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}

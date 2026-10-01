@@ -79,6 +79,23 @@ func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID, enviro
 	return orgID, workspaceID, environmentID
 }
 
+// SeedUser inserts a minimal user row directly via SQL, returning its id.
+// Useful for tests exercising organization/audit/token code that has FK
+// references to users without going through the full signup flow.
+func SeedUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	var userID uuid.UUID
+	email := "user-" + uuid.NewString() + "@example.com"
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (email, password_hash, role, is_active) VALUES ($1, 'x', 'user', true)
+		RETURNING id
+	`, email).Scan(&userID); err != nil {
+		t.Fatalf("failed to seed user: %v", err)
+	}
+	return userID
+}
+
 // SetRateWindow seeds (or overwrites) an endpoint's rate-limit window for a
 // specific minute bucket, letting rate-limit tests avoid racing the clock.
 func SetRateWindow(t *testing.T, pool *pgxpool.Pool, endpointID uuid.UUID, startedAt time.Time, count int) {

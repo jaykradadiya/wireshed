@@ -25,9 +25,34 @@ const (
 	DefaultReconnectFlushLimit = 50
 	MaxAutoForwardAttempts     = 2
 	MaxResponseBodyStore       = 64 << 10
+
+	ReplayJobPending   = "PENDING"
+	ReplayJobRunning   = "RUNNING"
+	ReplayJobCompleted = "COMPLETED"
+	ReplayJobFailed    = "FAILED"
+	ReplayJobCancelled = "CANCELLED"
+
+	MaxReplayJobEvents = 1000
 )
 
-var ErrNotFound = errors.New("event not found")
+var (
+	ErrNotFound          = errors.New("event not found")
+	ErrReplayCapExceeded = errors.New("replay filter matches more than the maximum allowed events")
+)
+
+type ReplayJob struct {
+	ID                uuid.UUID  `json:"id"`
+	EndpointID        uuid.UUID  `json:"endpoint_id"`
+	RequestedByUserID *uuid.UUID `json:"requested_by_user_id,omitempty"`
+	Status            string     `json:"status"`
+	TotalEvents       int        `json:"total_events"`
+	DispatchedCount   int        `json:"dispatched_count"`
+	FailedCount       int        `json:"failed_count"`
+	LastError         *string    `json:"last_error,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	StartedAt         *time.Time `json:"started_at,omitempty"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+}
 
 const eventColumns = `id, endpoint_id, method, path, headers, query_params, body, raw_body,
 	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
@@ -635,6 +660,217 @@ func (s *Store) RequeueDeadLettered(ctx context.Context, endpointID uuid.UUID, i
 	return int64(len(affected)), nil
 }
 
+// CreateReplayJob matches a filter against an endpoint's events (capped at
+// MaxReplayJobEvents) and persists a job plus the matched event ids as a
+// resumable work list. Rejects rather than silently truncating when the
+// filter matches too many events.
+func (s *Store) CreateReplayJob(ctx context.Context, endpointID uuid.UUID, requestedBy *uuid.UUID, filter SearchFilter) (ReplayJob, error) {
+	where, args := searchWhere(endpointID, filter)
+	args = append(args, MaxReplayJobEvents+1)
+	countQuery := fmt.Sprintf(`SELECT id FROM webhook_events WHERE %s LIMIT $%d`, where, len(args))
+	rows, err := s.pool.Query(ctx, countQuery, args...)
+	if err != nil {
+		return ReplayJob{}, fmt.Errorf("failed to match replay filter: %w", err)
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return ReplayJob{}, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return ReplayJob{}, err
+	}
+	if len(ids) > MaxReplayJobEvents {
+		return ReplayJob{}, ErrReplayCapExceeded
+	}
+
+	filterJSON, err := json.Marshal(filter)
+	if err != nil {
+		return ReplayJob{}, fmt.Errorf("failed to marshal replay filter: %w", err)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReplayJob{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var job ReplayJob
+	err = tx.QueryRow(ctx, `
+		INSERT INTO replay_jobs (endpoint_id, requested_by_user_id, filter, total_events)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, endpoint_id, requested_by_user_id, status, total_events, dispatched_count, failed_count, last_error, created_at, started_at, finished_at
+	`, endpointID, requestedBy, filterJSON, len(ids)).Scan(
+		&job.ID, &job.EndpointID, &job.RequestedByUserID, &job.Status, &job.TotalEvents,
+		&job.DispatchedCount, &job.FailedCount, &job.LastError, &job.CreatedAt, &job.StartedAt, &job.FinishedAt,
+	)
+	if err != nil {
+		return ReplayJob{}, fmt.Errorf("failed to create replay job: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := tx.Exec(ctx, `INSERT INTO replay_job_events (job_id, event_id) VALUES ($1, $2)`, job.ID, id); err != nil {
+			return ReplayJob{}, fmt.Errorf("failed to enqueue replay job event: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ReplayJob{}, err
+	}
+	return job, nil
+}
+
+func (s *Store) GetReplayJob(ctx context.Context, id uuid.UUID) (ReplayJob, error) {
+	var job ReplayJob
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, endpoint_id, requested_by_user_id, status, total_events, dispatched_count, failed_count, last_error, created_at, started_at, finished_at
+		FROM replay_jobs WHERE id = $1
+	`, id).Scan(
+		&job.ID, &job.EndpointID, &job.RequestedByUserID, &job.Status, &job.TotalEvents,
+		&job.DispatchedCount, &job.FailedCount, &job.LastError, &job.CreatedAt, &job.StartedAt, &job.FinishedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReplayJob{}, ErrNotFound
+	}
+	if err != nil {
+		return ReplayJob{}, fmt.Errorf("failed to get replay job: %w", err)
+	}
+	return job, nil
+}
+
+func (s *Store) ListReplayJobsForEndpoint(ctx context.Context, endpointID uuid.UUID, limit int) ([]ReplayJob, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, endpoint_id, requested_by_user_id, status, total_events, dispatched_count, failed_count, last_error, created_at, started_at, finished_at
+		FROM replay_jobs WHERE endpoint_id = $1 ORDER BY created_at DESC LIMIT $2
+	`, endpointID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list replay jobs: %w", err)
+	}
+	defer rows.Close()
+	out := []ReplayJob{}
+	for rows.Next() {
+		var job ReplayJob
+		if err := rows.Scan(
+			&job.ID, &job.EndpointID, &job.RequestedByUserID, &job.Status, &job.TotalEvents,
+			&job.DispatchedCount, &job.FailedCount, &job.LastError, &job.CreatedAt, &job.StartedAt, &job.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, job)
+	}
+	return out, rows.Err()
+}
+
+// ClaimReplayJob atomically claims the oldest pending/running job using
+// SKIP LOCKED so multiple scheduler ticks never double-process one job.
+func (s *Store) ClaimReplayJob(ctx context.Context) (ReplayJob, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReplayJob{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	var job ReplayJob
+	err = tx.QueryRow(ctx, `
+		SELECT id, endpoint_id, requested_by_user_id, status, total_events, dispatched_count, failed_count, last_error, created_at, started_at, finished_at
+		FROM replay_jobs
+		WHERE status IN ($1, $2)
+		ORDER BY created_at ASC
+		LIMIT 1
+		FOR UPDATE SKIP LOCKED
+	`, ReplayJobPending, ReplayJobRunning).Scan(
+		&job.ID, &job.EndpointID, &job.RequestedByUserID, &job.Status, &job.TotalEvents,
+		&job.DispatchedCount, &job.FailedCount, &job.LastError, &job.CreatedAt, &job.StartedAt, &job.FinishedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReplayJob{}, false, nil
+	}
+	if err != nil {
+		return ReplayJob{}, false, fmt.Errorf("failed to claim replay job: %w", err)
+	}
+	if job.Status == ReplayJobPending {
+		if _, err := tx.Exec(ctx, `UPDATE replay_jobs SET status = $1, started_at = NOW() WHERE id = $2`, ReplayJobRunning, job.ID); err != nil {
+			return ReplayJob{}, false, err
+		}
+		job.Status = ReplayJobRunning
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ReplayJob{}, false, err
+	}
+	return job, true, nil
+}
+
+// NextReplayJobEvents returns up to limit not-yet-dispatched events for a job.
+func (s *Store) NextReplayJobEvents(ctx context.Context, jobID uuid.UUID, limit int) ([]Event, error) {
+	if limit <= 0 {
+		limit = 25
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+prefixColumns("e", eventColumns)+`
+		FROM replay_job_events rje
+		JOIN webhook_events e ON e.id = rje.event_id
+		WHERE rje.job_id = $1 AND rje.dispatched_at IS NULL
+		ORDER BY e.received_at ASC
+		LIMIT $2
+	`, jobID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list next replay job events: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+func (s *Store) MarkReplayEventDispatched(ctx context.Context, jobID, eventID uuid.UUID, dispatchErr string) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE replay_job_events SET dispatched_at = NOW() WHERE job_id = $1 AND event_id = $2
+	`, jobID, eventID); err != nil {
+		return fmt.Errorf("failed to mark replay job event dispatched: %w", err)
+	}
+	if dispatchErr != "" {
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE replay_jobs SET dispatched_count = dispatched_count + 1, failed_count = failed_count + 1, last_error = $2
+			WHERE id = $1
+		`, jobID, dispatchErr); err != nil {
+			return fmt.Errorf("failed to update replay job failure count: %w", err)
+		}
+		return nil
+	}
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE replay_jobs SET dispatched_count = dispatched_count + 1 WHERE id = $1
+	`, jobID); err != nil {
+		return fmt.Errorf("failed to update replay job dispatched count: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) FinishReplayJob(ctx context.Context, jobID uuid.UUID, status string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE replay_jobs SET status = $2, finished_at = NOW() WHERE id = $1
+	`, jobID, status)
+	if err != nil {
+		return fmt.Errorf("failed to finish replay job: %w", err)
+	}
+	return nil
+}
+
+// CountPendingReplayJobEvents reports how many events in a job are still
+// awaiting dispatch, used to decide when a job is complete.
+func (s *Store) CountPendingReplayJobEvents(ctx context.Context, jobID uuid.UUID) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM replay_job_events WHERE job_id = $1 AND dispatched_at IS NULL
+	`, jobID).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count pending replay job events: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) ListAttempts(ctx context.Context, eventID uuid.UUID) ([]Attempt, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, event_id, endpoint_target, response_status, response_headers, response_body,
@@ -692,11 +928,9 @@ func (s *Store) appendTimeline(ctx context.Context, eventID uuid.UUID, kind, mes
 
 // SearchByEndpoint is deliberately endpoint-scoped so public/capability access
 // cannot be used to enumerate another endpoint's deliveries.
-func (s *Store) SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filter SearchFilter) ([]Event, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 50
-	}
+// searchWhere builds the WHERE clause and args for a SearchFilter scoped to
+// an endpoint, shared by SearchByEndpoint and replay job matching.
+func searchWhere(endpointID uuid.UUID, filter SearchFilter) (string, []any) {
 	where := []string{"endpoint_id = $1"}
 	args := []any{endpointID}
 	add := func(sql string, value any) {
@@ -724,11 +958,18 @@ func (s *Store) SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filt
 	if filter.IPAddress != "" {
 		add("ip_address = $%d", filter.IPAddress)
 	}
+	return strings.Join(where, " AND "), args
+}
+
+func (s *Store) SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filter SearchFilter) ([]Event, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	where, args := searchWhere(endpointID, filter)
 	args = append(args, limit, max(filter.Offset, 0))
-	query := `SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
-		content_type, ip_address, received_at, forwarding_status, forwarded_at,
-		attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at
-		FROM webhook_events WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(" ORDER BY received_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	query := `SELECT ` + eventColumns + `
+		FROM webhook_events WHERE ` + where + fmt.Sprintf(" ORDER BY received_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search events: %w", err)

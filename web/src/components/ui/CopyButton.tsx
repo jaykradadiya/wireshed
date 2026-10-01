@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 
 type Props = {
   value: string
@@ -19,14 +20,15 @@ export function CopyButton({ value, label = 'Copy' }: Props) {
   }
 
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="xs"
       onClick={() => {
         void handleCopy()
       }}
-      className="border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
     >
       {copied ? 'Copied' : label}
-    </button>
+    </Button>
   )
 }

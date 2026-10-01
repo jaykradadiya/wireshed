@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { WebhookEventView } from '../../types'
 import { EventFeedTable } from './EventFeedTable'
 import { PayloadInspector } from './PayloadInspector'
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from '@/components/ui/resizable'
 
 type Props = {
   events: readonly WebhookEventView[]
@@ -11,10 +16,15 @@ type Props = {
   onSelectEvent: (id: string) => void
   canReplay: boolean
   onReplay: (eventId: string) => void
+  onRemove: (eventId: string) => void
   feedKey: string | null
 }
 
 const FLASH_MS = 1800
+const FEED_DEFAULT_SIZE = '28%'
+const FEED_MIN_SIZE = '260px'
+const INSPECTOR_DEFAULT_SIZE = '72%'
+const INSPECTOR_MIN_SIZE = '320px'
 
 export function LiveEventView({
   events,
@@ -24,6 +34,7 @@ export function LiveEventView({
   onSelectEvent,
   canReplay,
   onReplay,
+  onRemove,
   feedKey,
 }: Props) {
   const [localSelected, setLocalSelected] = useState<string | null>(selectedId)
@@ -78,32 +89,46 @@ export function LiveEventView({
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section className="w-[320px] min-w-[280px] shrink-0 overflow-hidden">
-        {eventsLoading && events.length === 0 ? (
-          <div className="border-r border-zinc-200 bg-white px-3 py-6 text-sm text-zinc-500">
-            Loading messages…
-          </div>
-        ) : (
-          <EventFeedTable
-            events={events}
-            selectedId={localSelected}
-            onSelect={handleSelect}
+      <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
+        <ResizablePanel
+          id="messages-feed"
+          defaultSize={FEED_DEFAULT_SIZE}
+          minSize={FEED_MIN_SIZE}
+          className="min-h-0"
+        >
+          {eventsLoading && events.length === 0 ? (
+            <div className="border-r border-border bg-card px-3 py-6 text-sm text-muted-foreground">
+              Loading messages…
+            </div>
+          ) : (
+            <EventFeedTable
+              events={events}
+              selectedId={localSelected}
+              onSelect={handleSelect}
+              canReplay={canReplay}
+              onReplay={onReplay}
+              onRemove={onRemove}
+              flashingIds={flashingIds}
+            />
+          )}
+        </ResizablePanel>
+        <ResizableHandle withHandle className="w-2" />
+        <ResizablePanel
+          id="payload-inspector"
+          defaultSize={INSPECTOR_DEFAULT_SIZE}
+          minSize={INSPECTOR_MIN_SIZE}
+          className="min-h-0 overflow-hidden"
+        >
+          <PayloadInspector
+            item={selected}
+            loading={detailLoading}
             canReplay={canReplay}
-            onReplay={onReplay}
-            flashingIds={flashingIds}
+            onReplay={() => {
+              if (localSelected) onReplay(localSelected)
+            }}
           />
-        )}
-      </section>
-      <section className="min-w-0 flex-1 overflow-hidden">
-        <PayloadInspector
-          item={selected}
-          loading={detailLoading}
-          canReplay={canReplay}
-          onReplay={() => {
-            if (localSelected) onReplay(localSelected)
-          }}
-        />
-      </section>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </div>
   )
 }

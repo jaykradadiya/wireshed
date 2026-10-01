@@ -1,87 +1,150 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { RefreshCwIcon } from 'lucide-react'
 import type { Endpoint } from '../../types'
+import { generateUniqueEndpointName } from '../../lib/memorableNames'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Kbd, KbdGroup } from '@/components/ui/kbd'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 
 type Mode = 'edit' | 'new' | 'settings'
+
+const FORWARD_PRESET_NONE = 'none'
+const FORWARD_PRESET_3000 = 'http://127.0.0.1:3000/webhooks'
+const FORWARD_PRESET_8080 = 'http://127.0.0.1:8080/webhooks'
+const FORWARD_PRESET_CUSTOM = 'custom'
 
 type Props = {
   mode: Mode
   endpoint: Endpoint | null
+  endpoints?: readonly Endpoint[]
   bridgeToken: string
   adminKey: string
+  loading?: boolean
   onClose: () => void
   onSaveEdit: (input: {
     name: string
     forward_to: string
     bridgeToken: string
+    is_active: boolean
   }) => Promise<void>
   onCreate: (input: {
     name: string
     slug?: string
     forward_to: string
   }) => Promise<void>
-  onDelete: () => Promise<void>
   onSaveAdminKey: (key: string) => void
 }
 
-const inputClass =
-  'w-full border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 outline-none focus:border-zinc-400'
-const labelClass = 'mb-1 block text-[11px] font-medium uppercase tracking-wide text-zinc-500'
+function forwardPresetValue(url: string): string {
+  const trimmed = url.trim()
+  if (!trimmed) return FORWARD_PRESET_NONE
+  if (trimmed === FORWARD_PRESET_3000) return FORWARD_PRESET_3000
+  if (trimmed === FORWARD_PRESET_8080) return FORWARD_PRESET_8080
+  return FORWARD_PRESET_CUSTOM
+}
+
+function existingNameKeys(endpoints: readonly Endpoint[]): string[] {
+  return endpoints.flatMap((ep) => [ep.name, ep.slug])
+}
 
 export function EndpointPanel({
   mode,
   endpoint,
+  endpoints = [],
   bridgeToken,
   adminKey,
+  loading = false,
   onClose,
   onSaveEdit,
   onCreate,
-  onDelete,
   onSaveAdminKey,
 }: Props) {
+  const formId = useId()
+  const formRef = useRef<HTMLFormElement>(null)
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [forwardTo, setForwardTo] = useState('')
   const [token, setToken] = useState('')
+  const [isActive, setIsActive] = useState(true)
   const [keyDraft, setKeyDraft] = useState(adminKey)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [openSections, setOpenSections] = useState<string[]>(['general'])
+
+  function applyMemorableName() {
+    setName(generateUniqueEndpointName(existingNameKeys(endpoints)))
+  }
 
   useEffect(() => {
     setError(null)
     setBusy(false)
     setKeyDraft(adminKey)
+    setOpenSections(mode === 'settings' ? ['security'] : ['general'])
     if (mode === 'edit' && endpoint) {
       setName(endpoint.name)
       setSlug(endpoint.slug)
       setForwardTo(endpoint.forward_to)
       setToken(bridgeToken)
+      setIsActive(endpoint.is_active)
       return
     }
     if (mode === 'new') {
-      setName('')
+      setName(generateUniqueEndpointName(existingNameKeys(endpoints)))
       setSlug('')
-      setForwardTo('http://127.0.0.1:3000/webhooks')
+      setForwardTo('')
       setToken('')
+      setIsActive(true)
     }
   }, [mode, endpoint, bridgeToken, adminKey])
 
-  async function handleDelete() {
-    if (!endpoint) return
-    const ok = window.confirm(
-      `Delete endpoint “${endpoint.name}” (/h/${endpoint.slug})? This cannot be undone.`,
-    )
-    if (!ok) return
-    setBusy(true)
-    setError(null)
-    try {
-      await onDelete()
-      onClose()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed')
-    } finally {
-      setBusy(false)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault()
+        formRef.current?.requestSubmit()
+      }
     }
-  }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -93,6 +156,9 @@ export function EndpointPanel({
     }
     if (!name.trim()) {
       setError('Name is required.')
+      setOpenSections((current) =>
+        current.includes('general') ? current : [...current, 'general'],
+      )
       return
     }
     setBusy(true)
@@ -102,11 +168,11 @@ export function EndpointPanel({
           name: name.trim(),
           forward_to: forwardTo.trim(),
           bridgeToken: token.trim(),
+          is_active: isActive,
         })
       } else {
         await onCreate({
           name: name.trim(),
-          slug: slug.trim() || undefined,
           forward_to: forwardTo.trim(),
         })
       }
@@ -120,140 +186,301 @@ export function EndpointPanel({
 
   const title =
     mode === 'edit' ? 'Edit endpoint' : mode === 'new' ? 'New endpoint' : 'Settings'
+  const description =
+    mode === 'settings'
+      ? 'Admin key is stored in this browser only.'
+      : mode === 'new'
+        ? 'Create a public webhook URL and optional localhost forward target.'
+        : 'Update name, forward target, and bridge token.'
+  const modKey =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+      ? '⌘'
+      : 'Ctrl'
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/40 px-4 pt-20"
-      onClick={onClose}
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="endpoint-panel-title"
-        className="w-full max-w-md border border-zinc-200 bg-white shadow-sm"
-        onClick={(e) => e.stopPropagation()}
+      <DialogContent
+        className="flex max-h-[min(90vh,40rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
+        showCloseButton
       >
-        <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
-          <h2 id="endpoint-panel-title" className="m-0 text-sm font-semibold text-zinc-900">
-            {title}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="border border-zinc-300 px-2 py-0.5 text-xs text-zinc-600 hover:bg-zinc-50"
-          >
-            Close
-          </button>
-        </div>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3 p-4">
-          {mode === 'settings' ? (
-            <div>
-              <label className={labelClass} htmlFor="admin-key">
-                Admin API key
-              </label>
-              <input
-                id="admin-key"
-                className={inputClass}
-                value={keyDraft}
-                onChange={(e) => setKeyDraft(e.target.value)}
-                autoFocus
-              />
-              <p className="mt-1 mb-0 text-[11px] text-zinc-500">
-                Sent as X-Admin-Key. Stored in this browser only.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div>
-                <label className={labelClass} htmlFor="ep-name">
-                  Name
-                </label>
-                <input
-                  id="ep-name"
-                  className={inputClass}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="ep-slug">
-                  Slug{' '}
-                  <span className="normal-case tracking-normal text-zinc-400">(optional)</span>
-                </label>
-                <input
-                  id="ep-slug"
-                  className={inputClass}
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  disabled={mode === 'edit'}
-                  placeholder="auto from name"
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="ep-forward">
-                  Forward to
-                </label>
-                <input
-                  id="ep-forward"
-                  className={inputClass}
-                  value={forwardTo}
-                  onChange={(e) => setForwardTo(e.target.value)}
-                  placeholder="http://127.0.0.1:3000/webhooks"
-                />
-              </div>
-              {mode === 'edit' ? (
-                <div>
-                  <label className={labelClass} htmlFor="ep-token">
-                    Bridge token
-                  </label>
-                  <input
-                    id="ep-token"
-                    className={inputClass}
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    placeholder="secret_key from create"
-                  />
-                </div>
-              ) : null}
-            </>
-          )}
-          {error ? <p className="m-0 text-xs text-red-600">{error}</p> : null}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            {mode === 'edit' ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  void handleDelete()
-                }}
-                className="border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40"
-              >
-                Delete
-              </button>
-            ) : (
-              <span />
-            )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="border border-zinc-300 px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busy}
-                className="border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
-              >
-                {busy ? 'Saving…' : mode === 'edit' ? 'Save' : mode === 'new' ? 'Create' : 'Save'}
-              </button>
-            </div>
+        <DialogHeader className="shrink-0 border-b border-border px-4 py-4 text-left">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription asChild>
+            <div className="typeset typeset-panel">{description}</div>
+          </DialogDescription>
+        </DialogHeader>
+
+        {loading && mode === 'edit' ? (
+          <div className="flex flex-col gap-4 p-4">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-40 w-full" />
+            <Skeleton className="h-24 w-full" />
           </div>
-        </form>
-      </div>
-    </div>
+        ) : (
+          <form
+            id={formId}
+            ref={formRef}
+            onSubmit={(e) => void handleSubmit(e)}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+              {mode === 'settings' ? (
+                <Card size="sm">
+                  <CardHeader>
+                    <CardTitle>Admin API key</CardTitle>
+                    <CardDescription>
+                      <span className="typeset typeset-panel">
+                        Sent as <code>X-Admin-Key</code>. Stored in this browser only.
+                      </span>
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <FieldGroup>
+                      <Field>
+                        <FieldLabel htmlFor="admin-key">Admin API key</FieldLabel>
+                        <Input
+                          id="admin-key"
+                          className="font-mono"
+                          value={keyDraft}
+                          onChange={(e) => setKeyDraft(e.target.value)}
+                          autoFocus
+                        />
+                      </Field>
+                    </FieldGroup>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Accordion
+                  type="multiple"
+                  value={openSections}
+                  onValueChange={setOpenSections}
+                  className="rounded-xl border border-border px-3"
+                >
+                  <AccordionItem value="general">
+                    <AccordionTrigger>General</AccordionTrigger>
+                    <AccordionContent>
+                      <Card size="sm" className="border-0 shadow-none ring-0">
+                        <CardHeader className="px-0 pt-0">
+                          <CardDescription>
+                            <span className="typeset typeset-panel">
+                              Name and slug for the public webhook path.
+                            </span>
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent className="px-0 pb-0">
+                          <FieldGroup>
+                            <Field>
+                              <FieldLabel htmlFor="ep-name">Name</FieldLabel>
+                              <div className="flex gap-2">
+                                <Input
+                                  id="ep-name"
+                                  className="font-mono"
+                                  value={name}
+                                  onChange={(e) => setName(e.target.value)}
+                                  required
+                                  autoFocus
+                                />
+                                {mode === 'new' ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    aria-label="Generate memorable name"
+                                    onClick={applyMemorableName}
+                                  >
+                                    <RefreshCwIcon />
+                                  </Button>
+                                ) : null}
+                              </div>
+                              {mode === 'new' ? (
+                                <FieldDescription>
+                                  Docker-style memorable name (e.g. cosmic-falcon).
+                                </FieldDescription>
+                              ) : null}
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="ep-slug">Slug</FieldLabel>
+                              <Input
+                                id="ep-slug"
+                                className="font-mono"
+                                value={mode === 'edit' ? slug : ''}
+                                disabled
+                                placeholder={mode === 'new' ? 'auto-generated' : undefined}
+                                readOnly
+                              />
+                              <FieldDescription>
+                                {mode === 'edit'
+                                  ? 'Slug is fixed after create.'
+                                  : 'Server assigns a random hex slug (e.g. a0bf69bd18).'}
+                              </FieldDescription>
+                            </Field>
+                            {mode === 'edit' ? (
+                              <Field orientation="horizontal">
+                                <Switch
+                                  id="ep-active"
+                                  checked={isActive}
+                                  onCheckedChange={setIsActive}
+                                />
+                                <FieldContent>
+                                  <FieldLabel htmlFor="ep-active">Active</FieldLabel>
+                                  <FieldDescription>
+                                    Inactive endpoints stop accepting new webhooks.
+                                  </FieldDescription>
+                                </FieldContent>
+                              </Field>
+                            ) : null}
+                          </FieldGroup>
+                        </CardContent>
+                      </Card>
+                    </AccordionContent>
+                  </AccordionItem>
+
+                  <AccordionItem value="forward">
+                    <AccordionTrigger>Forward</AccordionTrigger>
+                    <AccordionContent>
+                      <Card size="sm" className="border-0 shadow-none ring-0">
+                        <CardHeader className="px-0 pt-0">
+                          <CardDescription>
+                            <span className="typeset typeset-panel">
+                              Optional localhost URL the browser bridge should{' '}
+                              <code>fetch()</code>. Leave unset to inspect only.
+                            </span>
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent className="px-0 pb-0">
+                          <FieldGroup>
+                            <Field>
+                              <FieldLabel htmlFor="ep-forward-preset">Preset</FieldLabel>
+                              <Select
+                                value={forwardPresetValue(forwardTo)}
+                                onValueChange={(value) => {
+                                  if (!value || value === FORWARD_PRESET_CUSTOM) return
+                                  if (value === FORWARD_PRESET_NONE) {
+                                    setForwardTo('')
+                                    return
+                                  }
+                                  setForwardTo(value)
+                                }}
+                              >
+                                <SelectTrigger id="ep-forward-preset" className="w-full">
+                                  <SelectValue placeholder="Choose preset" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectGroup>
+                                    <SelectItem value={FORWARD_PRESET_NONE}>
+                                      Not set (inspect only)
+                                    </SelectItem>
+                                    <SelectItem value={FORWARD_PRESET_3000}>
+                                      localhost:3000/webhooks
+                                    </SelectItem>
+                                    <SelectItem value={FORWARD_PRESET_8080}>
+                                      localhost:8080/webhooks
+                                    </SelectItem>
+                                    <SelectItem value={FORWARD_PRESET_CUSTOM}>
+                                      Custom URL
+                                    </SelectItem>
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="ep-forward">Forward to</FieldLabel>
+                              <Input
+                                id="ep-forward"
+                                className="font-mono"
+                                value={forwardTo}
+                                onChange={(e) => setForwardTo(e.target.value)}
+                                placeholder="optional — e.g. http://127.0.0.1:3000/webhooks"
+                              />
+                            </Field>
+                          </FieldGroup>
+                        </CardContent>
+                      </Card>
+                    </AccordionContent>
+                  </AccordionItem>
+
+                  <AccordionItem value="security">
+                    <AccordionTrigger>Security</AccordionTrigger>
+                    <AccordionContent>
+                      <Card size="sm" className="border-0 shadow-none ring-0">
+                        <CardHeader className="px-0 pt-0">
+                          <CardDescription>
+                            <span className="typeset typeset-panel">
+                              Bridge token authenticates the browser WebSocket.
+                            </span>
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent className="px-0 pb-0">
+                          <FieldGroup>
+                            {mode === 'edit' ? (
+                              <Field>
+                                <FieldLabel htmlFor="ep-token">Bridge token</FieldLabel>
+                                <Input
+                                  id="ep-token"
+                                  className="font-mono"
+                                  value={token}
+                                  onChange={(e) => setToken(e.target.value)}
+                                  placeholder="secret_key from create"
+                                />
+                                <FieldDescription>
+                                  Paste the <code>secret_key</code> shown once at create.
+                                </FieldDescription>
+                              </Field>
+                            ) : (
+                              <div className="typeset typeset-panel text-muted-foreground">
+                                <p>
+                                  A bridge token is generated when you create the endpoint.
+                                  Copy it from the toast after create.
+                                </p>
+                              </div>
+                            )}
+                          </FieldGroup>
+                        </CardContent>
+                      </Card>
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              )}
+              {error ? <p className="m-0 text-xs text-destructive">{error}</p> : null}
+            </div>
+
+            <DialogFooter className="shrink-0 flex-col gap-3 sm:flex-col">
+              <div className="flex w-full gap-2">
+                <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button type="submit" className="flex-1" disabled={busy}>
+                  {busy
+                    ? 'Saving…'
+                    : mode === 'edit'
+                      ? 'Save'
+                      : mode === 'new'
+                        ? 'Create'
+                        : 'Save'}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>Esc</Kbd>
+                  <span>close</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <KbdGroup>
+                    <Kbd>{modKey}</Kbd>
+                    <Kbd>Enter</Kbd>
+                  </KbdGroup>
+                  <span>save</span>
+                </span>
+              </div>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -1,4 +1,5 @@
 import type { EventDetail } from '../types'
+import { isInspectOnlyError } from '../lib/forwarding'
 
 type Props = {
   detail: EventDetail | null
@@ -47,7 +48,15 @@ export function EventDetailPage({ detail, loading, onReplay }: Props) {
         <Metric label="Local API" sub={localTime} />
       </div>
       {event.last_error && (
-        <p className="m-0 text-sm text-[var(--danger)]">{event.last_error}</p>
+        <p
+          className={
+            isInspectOnlyError(event.last_error)
+              ? 'm-0 text-sm text-[var(--muted)]'
+              : 'm-0 text-sm text-[var(--danger)]'
+          }
+        >
+          {event.last_error}
+        </p>
       )}
       <section>
         <h3 className="mb-2 text-sm font-semibold text-[var(--muted)]">Raw body</h3>

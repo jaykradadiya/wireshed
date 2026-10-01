@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import useSWR from 'swr'
-import { getEvent, listEvents, replayEvent, sendTest } from '../lib/api'
+import { getEvent, listEvents, deleteEvent, replayEvent, sendTest } from '../lib/api'
 import type { EventDetail, ForwardingStatus, WebhookEvent } from '../types'
 
 export function useEvents(slug: string | null) {
@@ -62,6 +62,14 @@ export function useEvents(slug: string | null) {
     await mutate()
   }
 
+  async function remove(id: string) {
+    await deleteEvent(id)
+    await mutate(
+      (current) => (current ? current.filter((ev) => ev.id !== id) : current),
+      false,
+    )
+  }
+
   return {
     events: data ?? [],
     error,
@@ -71,6 +79,7 @@ export function useEvents(slug: string | null) {
     prepend,
     test,
     replay,
+    remove,
   }
 }
 

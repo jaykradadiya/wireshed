@@ -55,6 +55,7 @@ export interface TunnelAck {
   attempted_at: string
   error?: string | null
   response_body?: string | null
+  response_headers?: Record<string, string> | string
 }
 
 export interface WebhookEventView {

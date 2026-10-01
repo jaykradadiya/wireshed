@@ -24,7 +24,7 @@ export function DashboardLayout({
   children,
 }: Props) {
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-zinc-50 font-sans text-sm text-zinc-900">
+    <div className="flex h-screen flex-col overflow-hidden bg-background font-sans text-sm text-foreground">
       <TopBar
         endpoints={endpoints}
         activeId={activeId}

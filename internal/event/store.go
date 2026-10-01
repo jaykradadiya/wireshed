@@ -21,6 +21,7 @@ const (
 	StatusQueued     = "QUEUED"
 
 	DefaultReconnectFlushLimit = 50
+	MaxAutoForwardAttempts     = 2
 	MaxResponseBodyStore       = 64 << 10
 )
 
@@ -206,6 +207,7 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 	terminalSkip := in.Error == "local forwarding disabled" ||
 		in.Error == "forward_to not set" ||
 		strings.HasPrefix(in.Error, "forward_to not set")
+	gotHTTPResponse := in.Error == "" && in.StatusCode > 0
 	failed := in.Error != "" || in.StatusCode >= 400 || in.StatusCode == 0
 	if failed {
 		lastErr := in.Error
@@ -213,17 +215,20 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 			lastErr = fmt.Sprintf("upstream status %d", in.StatusCode)
 		}
 		status := StatusFailed
-		if !terminalSkip {
+		if !terminalSkip && !gotHTTPResponse {
 			status = StatusQueued
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE webhook_events
-			SET forwarding_status = $2,
+			SET forwarding_status = CASE
+			      WHEN attempt_count + 1 >= $4 THEN $5
+			      ELSE $2
+			    END,
 			    attempt_count = attempt_count + 1,
 			    last_error = $3,
 			    forwarded_at = NULL
 			WHERE id = $1
-		`, in.EventID, status, lastErr)
+		`, in.EventID, status, lastErr, MaxAutoForwardAttempts, StatusFailed)
 		if err != nil {
 			return Event{}, fmt.Errorf("failed to mark failed: %w", err)
 		}
@@ -311,9 +316,10 @@ func (s *Store) ListPendingForEndpoint(ctx context.Context, endpointID uuid.UUID
 		FROM webhook_events
 		WHERE endpoint_id = $1
 		  AND forwarding_status IN ($2, $3, $4)
+		  AND attempt_count < $5
 		ORDER BY received_at ASC
-		LIMIT $5
-	`, endpointID, StatusQueued, StatusFailed, StatusForwarding, limit)
+		LIMIT $6
+	`, endpointID, StatusQueued, StatusFailed, StatusForwarding, MaxAutoForwardAttempts, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list pending events: %w", err)
 	}
@@ -355,6 +361,17 @@ func (s *Store) DeleteOlderThan(ctx context.Context, age time.Duration) (int64, 
 		return 0, fmt.Errorf("failed to prune events: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM webhook_events WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("failed to delete event: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func scanEvents(rows pgx.Rows) ([]Event, error) {

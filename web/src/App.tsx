@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { WebhookIcon } from 'lucide-react'
 import { LiveEventView } from './components/events/LiveEventView'
+import { DeleteEndpointDialog } from './components/endpoints/DeleteEndpointDialog'
 import { EndpointControls } from './components/endpoints/EndpointControls'
 import { EndpointPanel } from './components/endpoints/EndpointPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
@@ -16,8 +18,20 @@ import {
   saveForwarding,
   saveToken,
 } from './lib/prefs'
+import { Button } from './components/ui/button'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from './components/ui/empty'
 import { SecretToast } from './components/ui/SecretToast'
+import { Skeleton } from './components/ui/skeleton'
 import type { UpdatedFrame } from './types'
+
+type PanelMode = 'edit' | 'new' | 'settings' | null
 
 export default function App() {
   const {
@@ -40,6 +54,8 @@ export default function App() {
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [bridgeEpoch, setBridgeEpoch] = useState(0)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [createdSecret, setCreatedSecret] = useState<{
     slug: string
     secret: string
@@ -78,6 +94,7 @@ export default function App() {
     applyUpdate,
     test,
     replay,
+    remove: removeEvent,
     mutate,
     isLoading: eventsLoading,
     error: eventsError,
@@ -190,11 +207,13 @@ export default function App() {
     name: string
     forward_to: string
     bridgeToken: string
+    is_active: boolean
   }) {
     if (!active) return
     await update(active.id, {
       name: input.name,
       forward_to: input.forward_to,
+      is_active: input.is_active,
     })
     saveToken(active.slug, input.bridgeToken)
     setBridgeToken(input.bridgeToken)
@@ -213,8 +232,22 @@ export default function App() {
     setBridgeToken('')
     setBridgeEnabled(true)
     setForwarding(false)
+    setPanel(null)
     setActionMessage(`Deleted /h/${slugToClear}`)
     setActionError(null)
+  }
+
+  async function confirmTopBarDelete() {
+    setDeleteBusy(true)
+    try {
+      await handleDelete()
+      setDeleteOpen(false)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Delete failed')
+      setActionMessage(null)
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   async function handleSendTest() {
@@ -250,6 +283,19 @@ export default function App() {
     }
   }
 
+  async function handleRemoveEvent(eventId: string) {
+    clearAction()
+    try {
+      await removeEvent(eventId)
+      if (selectedEventId === eventId) {
+        setSelectedEventId(null)
+      }
+      setActionMessage(`Removed ${eventId.slice(0, 8)}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Remove failed')
+    }
+  }
+
   return (
     <DashboardLayout
       endpoints={endpoints}
@@ -262,89 +308,123 @@ export default function App() {
       onNew={() => setPanel('new')}
       onDelete={() => {
         if (!active) return
-        const ok = window.confirm(
-          `Delete endpoint “${active.name}” (/h/${active.slug})? This cannot be undone.`,
-        )
-        if (!ok) return
-        void handleDelete().catch((err: unknown) => {
-          setActionError(err instanceof Error ? err.message : 'Delete failed')
-          setActionMessage(null)
-        })
+        setDeleteOpen(true)
       }}
       onSettings={() => setPanel('settings')}
     >
-      {endpointsError ? (
-        <div className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
-          Failed to load endpoints: {endpointsError.message}. Check Settings (admin key) and that
-          the API is running on :8080.
-        </div>
-      ) : null}
+      <div className="flex h-full min-h-0 flex-col">
+        {endpointsError ? (
+          <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+            Failed to load endpoints: {endpointsError.message}. Check Settings (admin key) and that
+            the API is running on :8080.
+          </div>
+        ) : null}
 
-      {active ? (
-        <EndpointControls
-          publicUrl={publicUrl}
-          forwardTo={active.forward_to}
-          connected={connected}
-          bridgeEnabled={bridgeEnabled}
-          forwarding={forwarding}
-          hasBridgeToken={Boolean(bridgeToken)}
-          sendTestDisabled={endpointsLoading}
-          onBridgeEnabledChange={(value) => {
-            setBridgeEnabled(value)
-            if (slug) saveBridgeEnabled(slug, value)
-            clearAction()
-          }}
-          onForwardingChange={(value) => {
-            setForwarding(value)
-            if (slug) saveForwarding(slug, value)
-            clearAction()
-          }}
-          onSendTest={() => {
-            void handleSendTest()
-          }}
-          actionMessage={actionMessage}
-          actionError={actionError}
-        />
-      ) : (
-        <div className="border-b border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-500">
-          {endpointsLoading
-            ? 'Loading endpoints…'
-            : 'No endpoints yet — click New to create one.'}
-        </div>
-      )}
+        {active ? (
+          <EndpointControls
+            publicUrl={publicUrl}
+            forwardTo={active.forward_to}
+            connected={connected}
+            bridgeEnabled={bridgeEnabled}
+            forwarding={forwarding}
+            hasBridgeToken={Boolean(bridgeToken)}
+            sendTestDisabled={endpointsLoading}
+            onBridgeEnabledChange={(value) => {
+              setBridgeEnabled(value)
+              if (slug) saveBridgeEnabled(slug, value)
+              clearAction()
+            }}
+            onForwardingChange={(value) => {
+              setForwarding(value)
+              if (slug) saveForwarding(slug, value)
+              clearAction()
+            }}
+            onSendTest={() => {
+              void handleSendTest()
+            }}
+            actionMessage={actionMessage}
+            actionError={actionError}
+          />
+        ) : endpointsLoading ? (
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-4 py-3">
+            <Skeleton className="h-3 w-16" />
+            <Skeleton className="h-5 w-2/3 max-w-md" />
+            <Skeleton className="h-3 w-1/2 max-w-sm" />
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 items-center justify-center border-b border-border bg-card p-6">
+            <Empty className="border border-dashed">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <WebhookIcon />
+                </EmptyMedia>
+                <EmptyTitle>No endpoints yet</EmptyTitle>
+                <EmptyDescription>
+                  Create a webhook endpoint to start ingesting events and forwarding to localhost.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button type="button" onClick={() => setPanel('new')}>
+                  New endpoint
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
+        )}
 
-      {eventsError ? (
-        <div className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-700">
-          Events: {eventsError.message}
-        </div>
-      ) : null}
+        {eventsError ? (
+          <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
+            Events: {eventsError.message}
+          </div>
+        ) : null}
 
-      <LiveEventView
-        events={eventViews}
-        eventsLoading={eventsLoading}
-        detailLoading={detailLoading && Boolean(selectedEventId)}
-        canReplay={canReplay}
-        onSelectEvent={setSelectedEventId}
-        selectedId={selectedEventId}
-        feedKey={slug}
-        onReplay={(id) => {
-          void handleReplay(id)
-        }}
-      />
+        {active || endpointsLoading ? (
+          <LiveEventView
+            events={eventViews}
+            eventsLoading={eventsLoading}
+            detailLoading={detailLoading && Boolean(selectedEventId)}
+            canReplay={canReplay}
+            onSelectEvent={setSelectedEventId}
+            selectedId={selectedEventId}
+            feedKey={slug}
+            onReplay={(id) => {
+              void handleReplay(id)
+            }}
+            onRemove={(id) => {
+              void handleRemoveEvent(id)
+            }}
+          />
+        ) : null}
+      </div>
 
       {panel ? (
         <EndpointPanel
           mode={panel}
           endpoint={active}
+          endpoints={endpoints}
           bridgeToken={bridgeToken}
           adminKey={adminKey}
+          loading={endpointsLoading && panel === 'edit'}
           onClose={() => setPanel(null)}
           onSaveEdit={handleSaveEdit}
           onCreate={handleCreate}
-          onDelete={handleDelete}
           onSaveAdminKey={saveAdminKey}
         />
       ) : null}
+
+      {active ? (
+        <DeleteEndpointDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          endpointName={active.name}
+          endpointSlug={active.slug}
+          busy={deleteBusy}
+          onConfirm={() => {
+            void confirmTopBarDelete()
+          }}
+        />
+      ) : null}
+
       {createdSecret ? (
         <SecretToast
           slug={createdSecret.slug}

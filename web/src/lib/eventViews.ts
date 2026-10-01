@@ -10,6 +10,7 @@ export function attemptToAck(attempt: EventAttempt): TunnelAck {
     attempted_at: attempt.attempted_at,
     error: attempt.error,
     response_body: attempt.response_body,
+    response_headers: attempt.response_headers,
   }
 }
 

@@ -45,6 +45,7 @@ type EventStore interface {
 	ListByEndpoint(ctx context.Context, endpointID uuid.UUID, limit, offset int) ([]event.Event, error)
 	ListPendingForEndpoint(ctx context.Context, endpointID uuid.UUID, limit int) ([]event.Event, error)
 	ListAttempts(ctx context.Context, eventID uuid.UUID) ([]event.Attempt, error)
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 type Dispatcher interface {
@@ -110,6 +111,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events", s.admin(s.handleListEvents))
 	s.mux.HandleFunc("POST /v1/endpoints/{slug}/test", s.admin(s.handleTestEvent))
 	s.mux.HandleFunc("GET /v1/events/{id}", s.admin(s.handleGetEvent))
+	s.mux.HandleFunc("DELETE /v1/events/{id}", s.admin(s.handleDeleteEvent))
 	s.mux.HandleFunc("POST /v1/events/{id}/replay", s.admin(s.handleReplayEvent))
 	s.mux.HandleFunc("GET /v1/bridge", s.handleBridge)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -449,6 +451,24 @@ func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"event": ev, "attempts": attempts})
+}
+
+func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.events.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, event.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "event not found")
+			return
+		}
+		s.logger.Error("failed to delete event", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete event")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {

@@ -75,6 +75,16 @@ export async function replayEvent(id: string): Promise<{ event_id: string; statu
   return request(`/v1/events/${id}/replay`, { method: 'POST' })
 }
 
+export async function deleteEvent(id: string): Promise<void> {
+  const headers = new Headers()
+  headers.set('X-Admin-Key', getAdminKey())
+  const res = await fetch(`/v1/events/${id}`, { method: 'DELETE', headers })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text || res.statusText)
+  }
+}
+
 export async function sendTest(slug: string): Promise<{ event_id: string; status: string }> {
   return request(`/v1/endpoints/${encodeURIComponent(slug)}/test`, { method: 'POST' })
 }

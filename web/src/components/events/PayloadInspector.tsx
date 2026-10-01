@@ -1,9 +1,26 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import type { TunnelAck, WebhookEventView } from '../../types'
-import { tryHighlightJson } from '../../lib/jsonHighlight'
+import { useEffect, useState } from 'react'
+import type { ForwardingStatus, TunnelAck, WebhookEventView } from '../../types'
+import { byteSize, formatBytes } from '../../lib/bytes'
+import {
+  displayForwardStatus,
+  forwardLooksFailed,
+  INGEST_STATUS_CODE,
+  ingestResponseBody,
+  ingestResponseHeaders,
+  isInspectOnlyError,
+} from '../../lib/forwarding'
+import { JsonBodyPanel } from './JsonBodyPanel'
+import { HeadersTable, KeyValueTable } from './KeyValueTable'
 import { CopyButton } from '../ui/CopyButton'
-
-type Mode = 'request' | 'response'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 
 type Props = {
   item: WebhookEventView | null
@@ -12,7 +29,8 @@ type Props = {
   onReplay: () => void
 }
 
-function asRecord(value: Record<string, string> | string): Record<string, string> {
+function asRecord(value: Record<string, string> | string | undefined): Record<string, string> {
+  if (!value) return {}
   if (typeof value === 'string') {
     try {
       const parsed: unknown = JSON.parse(value)
@@ -31,15 +49,46 @@ function asRecord(value: Record<string, string> | string): Record<string, string
   return value
 }
 
-function statusBadgeClass(status: number | null): string {
-  if (status === null) return 'bg-zinc-100 text-zinc-500'
-  if (status >= 200 && status < 300) return 'bg-emerald-50 text-emerald-700'
-  if (status >= 400 && status < 500) return 'bg-orange-50 text-orange-700'
-  if (status >= 500) return 'bg-red-100 text-red-800'
-  return 'bg-zinc-100 text-zinc-600'
+function httpBadgeVariant(
+  status: number | null,
+): 'secondary' | 'outline' | 'destructive' {
+  if (status === null) return 'outline'
+  if (status >= 200 && status < 300) return 'secondary'
+  if (status >= 400) return 'destructive'
+  return 'outline'
 }
 
-function formatDate(iso: string): string {
+function forwardBadgeVariant(
+  status: ForwardingStatus,
+  failed: boolean,
+): 'secondary' | 'outline' | 'destructive' {
+  if (failed) return 'destructive'
+  switch (status) {
+    case 'FORWARDED':
+      return 'secondary'
+    case 'FAILED':
+      return 'destructive'
+    case 'FORWARDING':
+    case 'QUEUED':
+      return 'outline'
+    default:
+      return 'outline'
+  }
+}
+
+function formatDateCompact(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+}
+
+function formatDateLong(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
     day: 'numeric',
     month: 'long',
@@ -51,45 +100,6 @@ function formatDate(iso: string): string {
   })
 }
 
-function DetailRow({
-  label,
-  children,
-  copyValue,
-}: {
-  label: string
-  children: ReactNode
-  copyValue?: string
-}) {
-  return (
-    <div className="grid grid-cols-[88px_1fr_auto] items-start gap-2 border-b border-zinc-100 py-1.5 last:border-b-0">
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">{label}</dt>
-      <dd className="m-0 min-w-0 break-all font-mono text-xs text-zinc-800">{children}</dd>
-      {copyValue ? <CopyButton value={copyValue} label="Copy" /> : <span />}
-    </div>
-  )
-}
-
-function HeadersPanel({ headers }: { headers: Record<string, string> }) {
-  const entries = Object.entries(headers)
-  if (entries.length === 0) {
-    return <p className="m-0 text-sm text-zinc-500">No headers.</p>
-  }
-  return (
-    <dl className="m-0">
-      {entries.map(([key, value]) => (
-        <div
-          key={key}
-          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-start gap-2 border-b border-zinc-100 py-1.5 last:border-b-0 hover:bg-zinc-50"
-        >
-          <dt className="truncate font-mono text-[11px] font-medium uppercase text-zinc-500">{key}</dt>
-          <dd className="m-0 break-all font-mono text-xs text-zinc-800">{value}</dd>
-          <CopyButton value={value} />
-        </div>
-      ))}
-    </dl>
-  )
-}
-
 function resolveRawBody(event: WebhookEventView['event']): string {
   if (typeof event.raw_body === 'string' && event.raw_body.length > 0) {
     return event.raw_body
@@ -97,7 +107,7 @@ function resolveRawBody(event: WebhookEventView['event']): string {
   if (event.body !== undefined && event.body !== null) {
     if (typeof event.body === 'string') return event.body
     try {
-      return JSON.stringify(event.body, null, 2)
+      return JSON.stringify(event.body)
     } catch {
       return String(event.body)
     }
@@ -105,95 +115,403 @@ function resolveRawBody(event: WebhookEventView['event']): string {
   return ''
 }
 
-function JsonBodyPanel({ title, rawBody }: { title: string; rawBody: string }) {
-  const [raw, setRaw] = useState(false)
-  const highlighted = useMemo(() => {
-    if (!rawBody) return null
-    return tryHighlightJson(rawBody)
-  }, [rawBody])
-
-  return (
-    <section className="border border-zinc-200 bg-white">
-      <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-3 py-2">
-        <h3 className="m-0 text-sm font-semibold text-zinc-900">{title}</h3>
-        <div className="flex items-center gap-2">
-          {highlighted ? (
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-600">
-              <input
-                type="checkbox"
-                checked={raw}
-                onChange={(e) => setRaw(e.target.checked)}
-                className="accent-zinc-900"
-              />
-              Raw?
-            </label>
-          ) : null}
-          {rawBody ? <CopyButton value={rawBody} /> : null}
-        </div>
-      </div>
-      <div className="max-h-[min(60vh,520px)] overflow-auto">
-        {!rawBody ? (
-          <p className="m-0 px-3 py-4 text-sm text-zinc-500">No body.</p>
-        ) : raw || !highlighted ? (
-          <pre className="m-0 whitespace-pre-wrap p-3 font-mono text-xs text-zinc-800">{rawBody}</pre>
-        ) : (
-          <pre className="m-0 whitespace-pre p-3 font-mono text-xs text-zinc-800">{highlighted}</pre>
-        )}
-      </div>
-    </section>
-  )
+function latestAck(item: WebhookEventView): TunnelAck | null {
+  if (item.acks.length === 0) return null
+  return item.acks[item.acks.length - 1] ?? null
 }
 
-function ResponsePanel({ ack }: { ack: TunnelAck | null }) {
-  if (!ack) {
-    return (
-      <div className="flex h-full items-center justify-center border border-zinc-200 bg-white text-sm text-zinc-500">
-        No localhost tunnel response yet.
-      </div>
-    )
-  }
+function SummaryStrip({ item, ack }: { item: WebhookEventView; ack: TunnelAck | null }) {
+  const requestSize = byteSize(resolveRawBody(item.event))
+  const attempts = item.event.attempt_count
+  const attemptLabel =
+    attempts === 1 ? '1 attempt' : `${attempts} attempts`
+  const inspectOnly = isInspectOnlyError(item.event.last_error)
+  const forwardStatus = displayForwardStatus(
+    item.event.forwarding_status,
+    attempts,
+    item.event.last_error,
+  )
+  const forwardFailed = forwardLooksFailed(
+    item.event.forwarding_status,
+    attempts,
+    item.event.last_error,
+    ack?.status_code ?? null,
+  )
 
   return (
-    <div className="flex h-full min-h-[420px] flex-col gap-3 overflow-auto">
-      <section className="shrink-0 border border-zinc-200 bg-white p-3">
-        <h3 className="mb-2 mt-0 text-sm font-semibold text-zinc-900">Localhost Tunnel Ack</h3>
-        <dl className="m-0">
-          <DetailRow label="Status">
-            <span
-              className={`inline-block px-1.5 py-0.5 text-[11px] font-medium ${statusBadgeClass(ack.status_code)}`}
+    <div className="shrink-0 overflow-x-auto border-b border-border bg-card">
+      <div className="flex min-w-max items-center gap-x-5 px-3 py-2 text-xs">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Accepted
+          </span>
+          <Badge
+            variant={httpBadgeVariant(INGEST_STATUS_CODE)}
+            className="rounded-md font-mono text-[11px]"
+          >
+            {INGEST_STATUS_CODE}
+          </Badge>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Forward
+          </span>
+          <Badge
+            variant={forwardBadgeVariant(forwardStatus, forwardFailed)}
+            className="rounded-md font-mono text-[11px]"
+          >
+            {forwardStatus}
+            {attempts > 0 ? ` · ${attemptLabel}` : ''}
+          </Badge>
+          {ack?.status_code != null ? (
+            <Badge
+              variant={httpBadgeVariant(ack.status_code)}
+              className="rounded-md font-mono text-[11px]"
             >
-              {ack.status_code ?? '—'}
-            </span>
-          </DetailRow>
-          <DetailRow label="Duration">{ack.duration_ms}ms</DetailRow>
-          <DetailRow label="Target" copyValue={ack.endpoint_target}>
-            {ack.endpoint_target}
-          </DetailRow>
-          <DetailRow label="Attempted">{formatDate(ack.attempted_at)}</DetailRow>
-          {ack.error ? (
-            <DetailRow label="Error" copyValue={ack.error}>
-              <span className="text-red-600">{ack.error}</span>
-            </DetailRow>
+              upstream {ack.status_code}
+            </Badge>
           ) : null}
-        </dl>
-      </section>
-      {ack.response_body ? (
-        <JsonBodyPanel title="Response Body" rawBody={ack.response_body} />
-      ) : (
-        <section className="border border-zinc-200 bg-white px-3 py-4 text-sm text-zinc-500">
-          No response body.
-        </section>
-      )}
+          {item.event.last_error ? (
+            <span
+              className={cn(
+                'max-w-[220px] truncate font-mono text-[10px]',
+                inspectOnly ? 'text-muted-foreground' : 'text-destructive',
+              )}
+            >
+              {item.event.last_error}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Duration
+          </span>
+          <span className="font-mono text-foreground">
+            {ack ? `${ack.duration_ms} ms` : '—'}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Size
+          </span>
+          <span className="font-mono text-foreground">{formatBytes(requestSize)}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Date
+          </span>
+          <span className="font-mono text-foreground">
+            {formatDateCompact(item.event.received_at)}
+          </span>
+        </div>
+      </div>
     </div>
   )
 }
 
-export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) {
-  const [mode, setMode] = useState<Mode>('request')
+function RequestPanel({ item }: { item: WebhookEventView }) {
+  const headers = asRecord(item.event.headers)
+  const rawBody = resolveRawBody(item.event)
+  const size = formatBytes(byteSize(rawBody))
+  const inspectOnly = isInspectOnlyError(item.event.last_error)
+  const forwardStatus = displayForwardStatus(
+    item.event.forwarding_status,
+    item.event.attempt_count,
+    item.event.last_error,
+  )
+  const forwardFailed = forwardLooksFailed(
+    item.event.forwarding_status,
+    item.event.attempt_count,
+    item.event.last_error,
+    item.status_code,
+  )
 
+  return (
+    <div className="@container flex flex-col gap-3">
+      <div className="grid gap-3 @min-[480px]:grid-cols-2">
+        <KeyValueTable
+          title="Details"
+          rows={[
+            { label: 'ID', value: item.event.id, copyValue: item.event.id },
+            { label: 'URL', value: item.event.path, copyValue: item.event.path },
+            {
+              label: 'Method',
+              value: (
+                <Badge variant="secondary" className="rounded-md font-mono text-[11px]">
+                  {item.event.method}
+                </Badge>
+              ),
+            },
+            {
+              label: 'Accepted',
+              value: (
+                <Badge
+                  variant={httpBadgeVariant(INGEST_STATUS_CODE)}
+                  className="rounded-md font-mono text-[11px]"
+                >
+                  {INGEST_STATUS_CODE}
+                </Badge>
+              ),
+            },
+            { label: 'Date', value: formatDateLong(item.event.received_at) },
+            { label: 'Size', value: size },
+            {
+              label: 'Source IP',
+              value: item.event.ip_address ?? '—',
+              copyValue: item.event.ip_address ?? undefined,
+            },
+            {
+              label: 'Forwarding',
+              value: (
+                <Badge
+                  variant={forwardBadgeVariant(forwardStatus, forwardFailed)}
+                  className="rounded-md font-mono text-[11px]"
+                >
+                  {forwardStatus}
+                </Badge>
+              ),
+            },
+            { label: 'Attempts', value: String(item.event.attempt_count) },
+            ...(item.event.last_error
+              ? [
+                  {
+                    label: inspectOnly ? 'Info' : 'Error',
+                    value: (
+                      <span className={inspectOnly ? 'text-muted-foreground' : 'text-destructive'}>
+                        {item.event.last_error}
+                      </span>
+                    ),
+                    copyValue: item.event.last_error,
+                  },
+                ]
+              : []),
+          ]}
+        />
+        <HeadersTable title="Request Headers" headers={headers} />
+      </div>
+      <JsonBodyPanel title="Request Body" rawBody={rawBody} />
+    </div>
+  )
+}
+
+function AttemptPicker({
+  acks,
+  selectedId,
+  onSelect,
+}: {
+  acks: readonly TunnelAck[]
+  selectedId: string
+  onSelect: (id: string) => void
+}) {
+  if (acks.length <= 1) return null
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {acks.map((ack, index) => {
+        const active = ack.id === selectedId
+        const label = `#${index + 1} · ${ack.status_code ?? 'err'} · ${ack.duration_ms}ms`
+        return (
+          <Button
+            key={ack.id}
+            type="button"
+            size="xs"
+            variant={active ? 'secondary' : 'outline'}
+            className="font-mono text-[11px]"
+            onClick={() => onSelect(ack.id)}
+          >
+            {label}
+          </Button>
+        )
+      })}
+    </div>
+  )
+}
+
+function EmptyForwardState({ item }: { item: WebhookEventView }) {
+  const inspectOnly = isInspectOnlyError(item.event.last_error)
+  return (
+    <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-lg border border-border bg-card px-6 text-center text-sm text-muted-foreground">
+      <p className="m-0">
+        {inspectOnly
+          ? 'No forward yet — set forward_to on the endpoint to deliver this webhook to localhost.'
+          : 'No localhost delivery yet.'}
+      </p>
+      {inspectOnly && item.event.last_error ? (
+        <p className="m-0 font-mono text-xs text-muted-foreground">{item.event.last_error}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function ResponsePanel({ item }: { item: WebhookEventView }) {
+  const body = ingestResponseBody(item.event.id)
+  const headers = ingestResponseHeaders()
+
+  return (
+    <div className="@container flex flex-col gap-3">
+      <div className="grid gap-3 @min-[480px]:grid-cols-2">
+        <KeyValueTable
+          title="Details"
+          rows={[
+            {
+              label: 'Status',
+              value: (
+                <Badge
+                  variant={httpBadgeVariant(INGEST_STATUS_CODE)}
+                  className="rounded-md font-mono text-[11px]"
+                >
+                  {INGEST_STATUS_CODE} Accepted
+                </Badge>
+              ),
+            },
+            {
+              label: 'Event ID',
+              value: item.event.id,
+              copyValue: item.event.id,
+            },
+            { label: 'Date', value: formatDateLong(item.event.received_at) },
+            {
+              label: 'Body',
+              value: formatBytes(byteSize(body)),
+            },
+          ]}
+        />
+        <HeadersTable title="Response Headers" headers={headers} />
+      </div>
+      <JsonBodyPanel title="Response Body" rawBody={body} />
+    </div>
+  )
+}
+
+function DeliveryPanel({
+  item,
+  ack,
+  acks,
+  onSelectAck,
+}: {
+  item: WebhookEventView
+  ack: TunnelAck | null
+  acks: readonly TunnelAck[]
+  onSelectAck: (id: string) => void
+}) {
+  if (!ack) {
+    return <EmptyForwardState item={item} />
+  }
+
+  const requestHeaders = asRecord(item.event.headers)
+  const rawBody = resolveRawBody(item.event)
+  const responseHeaders = asRecord(ack.response_headers)
+  const responseBody = ack.response_body ?? ''
+
+  return (
+    <div className="@container flex flex-col gap-3">
+      <AttemptPicker acks={acks} selectedId={ack.id} onSelect={onSelectAck} />
+
+      <div className="grid gap-3 @min-[480px]:grid-cols-2">
+        <KeyValueTable
+          title="Forward Request"
+          rows={[
+            {
+              label: 'Target',
+              value: ack.endpoint_target,
+              copyValue: ack.endpoint_target,
+            },
+            {
+              label: 'Method',
+              value: (
+                <Badge variant="secondary" className="rounded-md font-mono text-[11px]">
+                  {item.event.method}
+                </Badge>
+              ),
+            },
+            {
+              label: 'Size',
+              value: formatBytes(byteSize(rawBody)),
+            },
+            { label: 'Attempted', value: formatDateLong(ack.attempted_at) },
+            { label: 'Duration', value: `${ack.duration_ms} ms` },
+          ]}
+        />
+        <HeadersTable title="Request Headers" headers={requestHeaders} />
+      </div>
+
+      <JsonBodyPanel title="Request Body" rawBody={rawBody} />
+
+      <div className="grid gap-3 @min-[480px]:grid-cols-2">
+        <KeyValueTable
+          title="Upstream Response"
+          rows={[
+            {
+              label: 'Status',
+              value: (
+                <Badge
+                  variant={httpBadgeVariant(ack.status_code)}
+                  className="rounded-md font-mono text-[11px]"
+                >
+                  {ack.status_code ?? '—'}
+                </Badge>
+              ),
+            },
+            {
+              label: 'From',
+              value: ack.endpoint_target,
+              copyValue: ack.endpoint_target,
+            },
+            { label: 'Duration', value: `${ack.duration_ms} ms` },
+            ...(ack.error
+              ? [
+                  {
+                    label: isInspectOnlyError(ack.error) ? 'Info' : 'Error',
+                    value: (
+                      <span
+                        className={
+                          isInspectOnlyError(ack.error)
+                            ? 'text-muted-foreground'
+                            : 'text-destructive'
+                        }
+                      >
+                        {ack.error}
+                      </span>
+                    ),
+                    copyValue: ack.error,
+                  },
+                ]
+              : []),
+          ]}
+        />
+        <HeadersTable title="Response Headers" headers={responseHeaders} />
+      </div>
+
+      <JsonBodyPanel title="Response Body" rawBody={responseBody} />
+    </div>
+  )
+}
+
+function useSelectedAck(acks: readonly TunnelAck[]): {
+  ack: TunnelAck | null
+  selectAck: (id: string) => void
+} {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (acks.length === 0) {
+      setSelectedId(null)
+      return
+    }
+    const last = acks[acks.length - 1]
+    setSelectedId((prev) => {
+      if (prev && acks.some((a) => a.id === prev)) return prev
+      return last?.id ?? null
+    })
+  }, [acks])
+
+  const ack = acks.find((a) => a.id === selectedId) ?? acks[acks.length - 1] ?? null
+  return { ack, selectAck: setSelectedId }
+}
+
+export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) {
   if (!item && loading) {
     return (
-      <div className="flex h-full items-center justify-center bg-zinc-50 text-sm text-zinc-500">
+      <div className="flex h-full items-center justify-center bg-muted/30 text-sm text-muted-foreground">
         Loading event…
       </div>
     )
@@ -201,115 +519,100 @@ export function PayloadInspector({ item, loading, canReplay, onReplay }: Props) 
 
   if (!item) {
     return (
-      <div className="flex h-full items-center justify-center bg-zinc-50 text-sm text-zinc-500">
+      <div className="flex h-full items-center justify-center bg-muted/30 text-sm text-muted-foreground">
         Select a message to inspect.
       </div>
     )
   }
 
-  const headers = asRecord(item.event.headers)
-  const ack = item.acks[0] ?? null
+  return (
+    <PayloadInspectorBody
+      item={item}
+      loading={loading}
+      canReplay={canReplay}
+      onReplay={onReplay}
+    />
+  )
+}
+
+function PayloadInspectorBody({
+  item,
+  loading,
+  canReplay,
+  onReplay,
+}: {
+  item: WebhookEventView
+  loading?: boolean
+  canReplay: boolean
+  onReplay: () => void
+}) {
+  const summaryAck = latestAck(item)
+  const acks = item.acks
+  const { ack, selectAck } = useSelectedAck(acks)
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-zinc-50">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-muted/30">
       {loading ? (
-        <div className="shrink-0 border-b border-zinc-200 bg-zinc-50 px-3 py-1 font-mono text-[11px] text-zinc-500">
+        <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1 font-mono text-[11px] text-muted-foreground">
           Refreshing detail…
         </div>
       ) : null}
-      <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3">
-        {(
-          [
-            { id: 'request' as const, label: 'Request' },
-            { id: 'response' as const, label: 'Response' },
-          ] as const
-        ).map((tab) => {
-          const active = mode === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setMode(tab.id)}
-              className={`border-b-2 px-3 py-2.5 text-xs ${
-                active
-                  ? 'border-zinc-900 font-semibold text-zinc-900'
-                  : 'border-transparent text-zinc-500 hover:text-zinc-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          )
-        })}
-        <div className="ml-auto mb-0.5 flex items-center gap-2">
-          <CopyButton value={item.event.id} label="Copy ID" />
-          <button
-            type="button"
-            disabled={!canReplay}
-            title={
-              canReplay
-                ? 'Resend to forward location'
-                : 'Requires bridge connected, forwarding on, and forward_to set'
-            }
-            onClick={onReplay}
-            className="border border-zinc-900 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Replay to Localhost
-          </button>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-auto p-3">
-        {mode === 'request' ? (
-          <div className="flex flex-col gap-3">
-            <div className="grid shrink-0 gap-3 lg:grid-cols-2">
-              <section className="border border-zinc-200 bg-white p-3">
-                <h3 className="mb-2 mt-0 text-sm font-semibold text-zinc-900">Details</h3>
-                <dl className="m-0">
-                  <DetailRow label="ID" copyValue={item.event.id}>
-                    {item.event.id}
-                  </DetailRow>
-                  <DetailRow label="URL" copyValue={item.event.path}>
-                    {item.event.path}
-                  </DetailRow>
-                  <DetailRow label="Method">{item.event.method}</DetailRow>
-                  <DetailRow label="Date">{formatDate(item.event.received_at)}</DetailRow>
-                  <DetailRow
-                    label="IP"
-                    copyValue={item.event.ip_address ?? undefined}
-                  >
-                    {item.event.ip_address ?? '—'}
-                  </DetailRow>
-                  <DetailRow label="Status">
-                    <span
-                      className={`inline-block px-1.5 py-0.5 text-[11px] font-medium ${statusBadgeClass(item.status_code)}`}
-                    >
-                      {item.status_code ?? item.event.forwarding_status}
-                    </span>
-                  </DetailRow>
-                  {item.event.last_error ? (
-                    <DetailRow label="Error" copyValue={item.event.last_error}>
-                      <span className="text-red-600">{item.event.last_error}</span>
-                    </DetailRow>
-                  ) : null}
-                </dl>
-              </section>
-              <section className="border border-zinc-200 bg-white p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <h3 className="m-0 text-sm font-semibold text-zinc-900">Request Headers</h3>
-                  <CopyButton
-                    value={JSON.stringify(headers, null, 2)}
-                    label="Copy all"
-                  />
-                </div>
-                <HeadersPanel headers={headers} />
-              </section>
-            </div>
-            <JsonBodyPanel title="Request Body" rawBody={resolveRawBody(item.event)} />
+      <Tabs defaultValue="request" className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+          <TabsList variant="line" className="h-auto gap-0 bg-transparent p-0">
+            <TabsTrigger value="request" className="rounded-none px-3 py-2.5 text-xs">
+              Request
+            </TabsTrigger>
+            <TabsTrigger value="response" className="rounded-none px-3 py-2.5 text-xs">
+              Response
+            </TabsTrigger>
+            <TabsTrigger value="delivery" className="rounded-none px-3 py-2.5 text-xs">
+              Delivery
+              {acks.length > 0 ? (
+                <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+                  {acks.length}
+                </span>
+              ) : null}
+            </TabsTrigger>
+          </TabsList>
+          <div className="ml-auto mb-0.5 flex items-center gap-2">
+            <CopyButton value={item.event.id} label="Copy ID" />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" size="sm" disabled={!canReplay} onClick={onReplay}>
+                  Replay to Localhost
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {canReplay
+                  ? 'Resend to forward location'
+                  : 'Requires bridge connected, forwarding on, and forward_to set'}
+              </TooltipContent>
+            </Tooltip>
           </div>
-        ) : (
-          <ResponsePanel ack={ack} />
-        )}
-      </div>
+        </div>
+
+        <SummaryStrip item={item} ack={summaryAck} />
+
+        <TabsContent
+          value="request"
+          className="mt-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 data-[state=inactive]:hidden"
+        >
+          <RequestPanel item={item} />
+        </TabsContent>
+        <TabsContent
+          value="response"
+          className="mt-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 data-[state=inactive]:hidden"
+        >
+          <ResponsePanel item={item} />
+        </TabsContent>
+        <TabsContent
+          value="delivery"
+          className="mt-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 data-[state=inactive]:hidden"
+        >
+          <DeliveryPanel item={item} ack={ack} acks={acks} onSelectAck={selectAck} />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { DeleteEndpointDialog } from './components/endpoints/DeleteEndpointDialo
 import { EndpointControls } from './components/endpoints/EndpointControls'
 import { EndpointPanel } from './components/endpoints/EndpointPanel'
 import { AuthModal } from './components/auth/AuthModal'
-import { AdminModal } from './components/admin/AdminModal'
+import { AdminPage } from './components/admin/AdminPage'
 import { OrgSettingsModal } from './components/organizations/OrgSettingsModal'
 import { DeadLetterPanel } from './components/endpoints/DeadLetterPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
@@ -75,7 +75,9 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false)
   const [pendingInvite, setPendingInvite] = useState<string | null>(null)
   const inviteAttemptRef = useRef<string | null>(null)
-  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(
+    () => typeof window !== 'undefined' && window.location.hash.startsWith('#admin'),
+  )
   const [orgSettingsOpen, setOrgSettingsOpen] = useState(false)
   const [claimNudgeCount, setClaimNudgeCount] = useState<number | null>(null)
   const [claimBusy, setClaimBusy] = useState(false)
@@ -210,6 +212,19 @@ export default function App() {
         })
         .catch(() => {})
     }
+
+    function handleHashChange() {
+      if (typeof window !== 'undefined') {
+        if (window.location.hash.startsWith('#admin')) {
+          setAdminOpen(true)
+        } else {
+          setAdminOpen(false)
+        }
+      }
+    }
+
+    window.addEventListener('hashchange', handleHashChange)
+    return () => window.removeEventListener('hashchange', handleHashChange)
   }, [])
 
   useEffect(() => {
@@ -602,6 +617,24 @@ export default function App() {
     }
   }
 
+  if (adminOpen && user?.role === 'super_admin') {
+    return (
+      <AdminPage
+        user={user}
+        onClose={() => {
+          setAdminOpen(false)
+          if (typeof window !== 'undefined' && window.location.hash.startsWith('#admin')) {
+            window.history.pushState(null, '', window.location.pathname + window.location.search)
+          }
+        }}
+        onImpersonateSuccess={() => {
+          setAdminOpen(false)
+          window.location.reload()
+        }}
+      />
+    )
+  }
+
   return (
     <DashboardLayout
       endpoints={allAvailableEndpoints}
@@ -626,7 +659,12 @@ export default function App() {
       onRemoveShared={removeSharedEndpoint}
       onSettings={() => setPanel('settings')}
       onOpenAuth={() => setAuthOpen(true)}
-      onOpenAdmin={() => setAdminOpen(true)}
+      onOpenAdmin={() => {
+        setAdminOpen(true)
+        if (typeof window !== 'undefined' && !window.location.hash.startsWith('#admin')) {
+          window.history.pushState(null, '', '#admin')
+        }
+      }}
       onOpenOrgSettings={() => setOrgSettingsOpen(true)}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -818,15 +856,7 @@ export default function App() {
         }}
       />
 
-      {user?.role === 'super_admin' ? (
-        <AdminModal
-          open={adminOpen}
-          onClose={() => setAdminOpen(false)}
-          onImpersonateSuccess={() => {
-            window.location.reload()
-          }}
-        />
-      ) : null}
+
 
       {orgIdForSettings ? (
         <OrgSettingsModal

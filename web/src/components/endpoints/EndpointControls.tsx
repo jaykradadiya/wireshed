@@ -1,5 +1,4 @@
 import { CorsRequirements } from '../CorsRequirements'
-import { CopyButton } from '../ui/CopyButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -34,8 +33,8 @@ export function EndpointControls({
   hasBridgeToken,
   isMutable = true,
   visibility = 'public',
-  secretKey,
-  slug,
+  secretKey: _secretKey,
+  slug: _slug,
   sendTestDisabled,
   onBridgeEnabledChange,
   onForwardingChange,
@@ -44,12 +43,6 @@ export function EndpointControls({
   actionError,
 }: Props) {
   const hasForwardTo = Boolean(forwardTo.trim())
-  const shareUrl =
-    typeof window !== 'undefined' && slug
-      ? secretKey
-        ? `${window.location.origin}/#/e/${slug}#token=${secretKey}`
-        : `${window.location.origin}/#/e/${slug}`
-      : ''
 
   return (
     <div className="shrink-0 border-b border-border bg-card px-4 py-3">
@@ -72,12 +65,6 @@ export function EndpointControls({
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <code className="truncate font-mono text-sm text-emerald-700">{publicUrl}</code>
-            <CopyButton value={publicUrl} />
-            {shareUrl ? (
-              <div className="flex items-center gap-1">
-                <CopyButton value={shareUrl} label="Share Link" />
-              </div>
-            ) : null}
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
             <span className="shrink-0 uppercase tracking-wide">Forward to</span>

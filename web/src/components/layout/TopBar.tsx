@@ -69,10 +69,13 @@ export function TopBar({
           onRemoveShared={onRemoveShared}
         />
         {activeEndpoint && publicUrl ? (
-          <div className="hidden min-w-0 max-w-[280px] items-center gap-1.5 lg:flex">
-            <code className="truncate font-mono text-[11px] text-emerald-700">{publicUrl}</code>
-            <CopyButton value={publicUrl} />
-          </div>
+          <CopyButton
+            value={publicUrl}
+            label="Copy URL"
+            title={publicUrl}
+            size="sm"
+            className="shrink-0"
+          />
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">

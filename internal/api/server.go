@@ -1255,19 +1255,20 @@ func (s *Server) handleAdminPatchConfig(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
+type endpointWithPublicURL struct {
+	endpoint.Endpoint
+	PublicURL string `json:"public_url"`
+}
+
 func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
 	list, err := s.endpoints.ListAll(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list all endpoints")
 		return
 	}
-	type item struct {
-		endpoint.Endpoint
-		PublicURL string `json:"public_url"`
-	}
-	out := make([]item, 0, len(list))
+	out := make([]endpointWithPublicURL, 0, len(list))
 	for _, ep := range list {
-		out = append(out, item{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+		out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 }
@@ -1661,7 +1662,7 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"endpoint":   ep,
+		"endpoint":   endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug},
 		"public_url": s.publicBase + "/h/" + ep.Slug,
 	})
 }
@@ -1693,13 +1694,9 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 			return
 		}
-		type item struct {
-			endpoint.Endpoint
-			PublicURL string `json:"public_url"`
-		}
-		out := make([]item, 0, len(list))
+		out := make([]endpointWithPublicURL, 0, len(list))
 		for _, ep := range list {
-			out = append(out, item{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+			out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 		return
@@ -1725,13 +1722,9 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 		return
 	}
-	type item struct {
-		endpoint.Endpoint
-		PublicURL string `json:"public_url"`
-	}
-	out := make([]item, 0, len(list))
+	out := make([]endpointWithPublicURL, 0, len(list))
 	for _, ep := range list {
-		out = append(out, item{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+		out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 }
@@ -1748,7 +1741,7 @@ func (s *Server) handleGetEndpointBySlug(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   ep,
+		"endpoint":   endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug},
 		"public_url": s.publicBase + "/h/" + ep.Slug,
 	})
 }
@@ -1821,7 +1814,7 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   updated,
+		"endpoint":   endpointWithPublicURL{Endpoint: updated, PublicURL: s.publicBase + "/h/" + updated.Slug},
 		"public_url": s.publicBase + "/h/" + updated.Slug,
 	})
 }

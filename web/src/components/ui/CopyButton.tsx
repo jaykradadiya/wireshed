@@ -1,12 +1,26 @@
 import { useState } from 'react'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 type Props = {
   value: string
   label?: string
+  copiedLabel?: string
+  title?: string
+  size?: 'default' | 'xs' | 'sm' | 'lg' | 'icon' | 'icon-xs' | 'icon-sm' | 'icon-lg'
+  className?: string
+  showIcon?: boolean
 }
 
-export function CopyButton({ value, label = 'Copy' }: Props) {
+export function CopyButton({
+  value,
+  label = 'Copy',
+  copiedLabel = 'Copied!',
+  title,
+  size = 'xs',
+  className,
+  showIcon = true,
+}: Props) {
   const [copied, setCopied] = useState(false)
 
   async function handleCopy() {
@@ -25,7 +39,7 @@ export function CopyButton({ value, label = 'Copy' }: Props) {
         document.body.removeChild(ta)
       }
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1200)
+      window.setTimeout(() => setCopied(false), 1500)
     } catch {
       setCopied(false)
     }
@@ -35,12 +49,22 @@ export function CopyButton({ value, label = 'Copy' }: Props) {
     <Button
       type="button"
       variant="outline"
-      size="xs"
+      size={size}
+      title={title}
+      className={className}
       onClick={() => {
         void handleCopy()
       }}
     >
-      {copied ? 'Copied' : label}
+      {showIcon ? (
+        copied ? (
+          <CheckIcon className="size-3 text-emerald-600" />
+        ) : (
+          <CopyIcon className="size-3 text-muted-foreground" />
+        )
+      ) : null}
+      <span>{copied ? copiedLabel : label}</span>
     </Button>
   )
 }
+

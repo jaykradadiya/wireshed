@@ -97,13 +97,23 @@ export default function App() {
   const { members } = useOrgMembers(orgIdForSettings)
 
   function addSharedEndpoint(ep: Endpoint) {
+    let normalizedEp = ep
+    if (!normalizedEp.public_url) {
+      const knownBase = endpoints.find((e) => e.public_url)?.public_url
+      if (knownBase && normalizedEp.slug) {
+        const idx = knownBase.lastIndexOf('/h/')
+        if (idx !== -1) {
+          normalizedEp = { ...normalizedEp, public_url: `${knownBase.slice(0, idx)}/h/${normalizedEp.slug}` }
+        }
+      }
+    }
     setSharedEndpoints((prev) => {
-      const filtered = prev.filter((item) => item.id !== ep.id && item.slug !== ep.slug)
-      const updated = [ep, ...filtered]
+      const filtered = prev.filter((item) => item.id !== normalizedEp.id && item.slug !== normalizedEp.slug)
+      const updated = [normalizedEp, ...filtered]
       localStorage.setItem('wireshed_shared_endpoints', JSON.stringify(updated))
       return updated
     })
-    setSelectedId(ep.id)
+    setSelectedId(normalizedEp.id)
   }
 
   function removeSharedEndpoint(id: string) {
@@ -133,7 +143,11 @@ export default function App() {
 
     try {
       const res = await getEndpointBySlug(clean)
-      addSharedEndpoint(res.endpoint)
+      const epWithUrl: Endpoint = {
+        ...res.endpoint,
+        public_url: res.public_url || res.endpoint.public_url,
+      }
+      addSharedEndpoint(epWithUrl)
       return true
     } catch {
       return false
@@ -188,7 +202,11 @@ export default function App() {
       }
       getEndpointBySlug(shareSlug)
         .then((res) => {
-          addSharedEndpoint(res.endpoint)
+          const epWithUrl: Endpoint = {
+            ...res.endpoint,
+            public_url: res.public_url || res.endpoint.public_url,
+          }
+          addSharedEndpoint(epWithUrl)
         })
         .catch(() => {})
     }
@@ -335,8 +353,28 @@ export default function App() {
 
   const publicUrl = useMemo(() => {
     if (!active) return `${window.location.origin}/h/—`
-    return active.public_url || `${window.location.origin}/h/${active.slug}`
-  }, [active])
+    const knownBase = endpoints.find((e) => e.public_url)?.public_url
+    const knownPrefix =
+      knownBase && knownBase.lastIndexOf('/h/') !== -1
+        ? knownBase.slice(0, knownBase.lastIndexOf('/h/'))
+        : null
+
+    if (active.public_url) {
+      if (
+        knownPrefix &&
+        active.public_url.startsWith(window.location.origin) &&
+        !knownPrefix.startsWith(window.location.origin)
+      ) {
+        return `${knownPrefix}/h/${active.slug}`
+      }
+      return active.public_url
+    }
+
+    if (knownPrefix && active.slug) {
+      return `${knownPrefix}/h/${active.slug}`
+    }
+    return `${window.location.origin}/h/${active.slug}`
+  }, [active, endpoints])
 
   const canReplay =
     Boolean(active?.forward_to?.trim()) && connected && forwarding

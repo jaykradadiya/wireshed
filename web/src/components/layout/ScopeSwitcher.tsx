@@ -23,9 +23,10 @@ import {
 type Props = {
   canManageOrg?: boolean
   onOpenOrgSettings?: () => void
+  onOpenWorkspaceSettings?: () => void
 }
 
-export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings }: Props) {
+export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings, onOpenWorkspaceSettings }: Props) {
   const { organizationId, setOrganizationId, workspaceId, setWorkspaceId, clear } = useScope()
   const { organizations } = useOrganizations()
   const { workspaces } = useWorkspaces(organizationId)
@@ -147,6 +148,25 @@ export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings }: Props
             >
               Clear selection
             </DropdownMenuItem>
+          </>
+        ) : null}
+
+        {organizationId && workspaceId && onOpenWorkspaceSettings ? (
+          <>
+            <DropdownMenuSeparator />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 w-full justify-start gap-2 px-2 text-xs"
+              onClick={() => {
+                setOpen(false)
+                onOpenWorkspaceSettings()
+              }}
+            >
+              <SettingsIcon className="size-3.5" />
+              Workspace settings…
+            </Button>
           </>
         ) : null}
 

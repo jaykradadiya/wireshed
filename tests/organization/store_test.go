@@ -410,3 +410,119 @@ func TestInvitationLifecycle(t *testing.T) {
 		t.Fatal("expected garbage token to fail")
 	}
 }
+
+func TestWorkspaceMembersLifecycle(t *testing.T) {
+	pool := testutil.Open(t)
+	testutil.Reset(t, pool)
+	ctx := context.Background()
+	store := organization.NewStore(pool)
+
+	ownerID := testutil.SeedUser(t, pool)
+	devID := testutil.SeedUser(t, pool)
+	viewerID := testutil.SeedUser(t, pool)
+	org, ws, err := store.ProvisionPersonal(ctx, ownerID, "ws-members@example.com")
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1,$2,$3),($1,$4,$5)`,
+		org.ID, devID, organization.RoleDeveloper, viewerID, organization.RoleViewer); err != nil {
+		t.Fatalf("seed org members: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1,$2,$3),($1,$4,$5)
+	`, ws.ID, devID, organization.RoleDeveloper, viewerID, organization.RoleViewer); err != nil {
+		t.Fatalf("seed workspace members: %v", err)
+	}
+
+	members, err := store.ListWorkspaceMembers(ctx, ws.ID)
+	if err != nil {
+		t.Fatalf("list workspace members: %v", err)
+	}
+	if len(members) != 3 {
+		t.Fatalf("expected 3 workspace members, got %d", len(members))
+	}
+
+	_, orgRole, err := store.WorkspaceBelongsToUser(ctx, ws.ID, ownerID)
+	if err != nil || orgRole != organization.RoleOwner {
+		t.Fatalf("owner access: role=%s err=%v", orgRole, err)
+	}
+	_, devRole, err := store.WorkspaceBelongsToUser(ctx, ws.ID, devID)
+	if err != nil || devRole != organization.RoleDeveloper {
+		t.Fatalf("developer access: role=%s err=%v", devRole, err)
+	}
+
+	if err := store.SetWorkspaceMemberRole(ctx, ws.ID, ownerID, devID, organization.RoleViewer); err != nil {
+		t.Fatalf("set workspace member role: %v", err)
+	}
+	if err := store.RemoveWorkspaceMember(ctx, ws.ID, ownerID, viewerID); err != nil {
+		t.Fatalf("remove workspace member: %v", err)
+	}
+	if _, _, err := store.WorkspaceBelongsToUser(ctx, ws.ID, viewerID); err == nil {
+		t.Fatal("removed member should lose workspace access")
+	}
+
+	if err := store.SetWorkspaceMemberRole(ctx, ws.ID, devID, devID, organization.RoleAdmin); err == nil {
+		t.Fatal("expected self role change to fail")
+	} else if !errors.Is(err, organization.ErrCannotChangeOwnRole) {
+		t.Fatalf("expected ErrCannotChangeOwnRole, got %v", err)
+	}
+
+	if err := store.RemoveWorkspaceMember(ctx, ws.ID, ownerID, ownerID); err == nil {
+		t.Fatal("expected self removal to fail")
+	} else if !errors.Is(err, organization.ErrCannotRemoveSelf) {
+		t.Fatalf("expected ErrCannotRemoveSelf, got %v", err)
+	}
+}
+
+func TestCreateWorkspaceSeedsMembers(t *testing.T) {
+	pool := testutil.Open(t)
+	testutil.Reset(t, pool)
+	ctx := context.Background()
+	store := organization.NewStore(pool)
+
+	ownerID := testutil.SeedUser(t, pool)
+	devID := testutil.SeedUser(t, pool)
+	org, defaultWs, err := store.ProvisionPersonal(ctx, ownerID, "seed@example.com")
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1,$2,$3)`,
+		org.ID, devID, organization.RoleDeveloper); err != nil {
+		t.Fatalf("seed developer: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1,$2,$3)`,
+		defaultWs.ID, devID, organization.RoleDeveloper); err != nil {
+		t.Fatalf("seed developer on default workspace: %v", err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, org.ID, "Team")
+	if err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	members, err := store.ListWorkspaceMembers(ctx, ws.ID)
+	if err != nil {
+		t.Fatalf("list members: %v", err)
+	}
+	if len(members) != 2 {
+		t.Fatalf("expected 2 seeded members, got %d", len(members))
+	}
+
+	list, err := store.ListWorkspacesForUser(ctx, org.ID, devID)
+	if err != nil {
+		t.Fatalf("list workspaces for developer: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("developer should see both workspaces, got %d", len(list))
+	}
+
+	if err := store.RemoveWorkspaceMember(ctx, ws.ID, ownerID, devID); err != nil {
+		t.Fatalf("remove developer from new workspace: %v", err)
+	}
+	list, err = store.ListWorkspacesForUser(ctx, org.ID, devID)
+	if err != nil {
+		t.Fatalf("list workspaces after removal: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("developer should only see default workspace, got %d", len(list))
+	}
+}

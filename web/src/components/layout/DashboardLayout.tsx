@@ -22,6 +22,7 @@ type Props = {
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
+  onOpenWorkspaceSettings: () => void
   children: ReactNode
 }
 
@@ -44,6 +45,7 @@ export function DashboardLayout({
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
+  onOpenWorkspaceSettings,
   children,
 }: Props) {
   const impersonating = isImpersonating()
@@ -84,6 +86,7 @@ export function DashboardLayout({
         onOpenAuth={onOpenAuth}
         onOpenAdmin={onOpenAdmin}
         onOpenOrgSettings={onOpenOrgSettings}
+        onOpenWorkspaceSettings={onOpenWorkspaceSettings}
       />
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
     </div>

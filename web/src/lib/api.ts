@@ -13,6 +13,8 @@ import type {
   WebhookEvent,
   Workspace,
   WorkspaceApiToken,
+  WorkspaceMember,
+  WorkspaceRole,
   WorkspaceTokenScope,
 } from '../types'
 import { apiURL } from './apiBase'
@@ -353,6 +355,38 @@ export async function updateWorkspace(
 
 export async function deleteWorkspace(workspaceId: string): Promise<void> {
   return request<void>(`/v1/workspaces/${workspaceId}`, { method: 'DELETE' })
+}
+
+export async function listWorkspaceMembers(workspaceId: string): Promise<WorkspaceMember[]> {
+  const data = await request<{ members: WorkspaceMember[] }>(`/v1/workspaces/${workspaceId}/members`)
+  return data.members
+}
+
+export async function addWorkspaceMember(
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+): Promise<WorkspaceMember> {
+  const data = await request<{ member: WorkspaceMember }>(`/v1/workspaces/${workspaceId}/members`, {
+    method: 'POST',
+    body: JSON.stringify({ user_id: userId, role }),
+  })
+  return data.member
+}
+
+export async function setWorkspaceMemberRole(
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+): Promise<void> {
+  return request<void>(`/v1/workspaces/${workspaceId}/members/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  })
+}
+
+export async function removeWorkspaceMember(workspaceId: string, userId: string): Promise<void> {
+  return request<void>(`/v1/workspaces/${workspaceId}/members/${userId}`, { method: 'DELETE' })
 }
 
 // --- Workspace API tokens ---

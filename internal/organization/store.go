@@ -50,6 +50,13 @@ type Member struct {
 	Role           string    `json:"role"`
 	CreatedAt      time.Time `json:"created_at"`
 }
+type WorkspaceMember struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Email       string    `json:"email"`
+	Role        string    `json:"role"`
+	CreatedAt   time.Time `json:"created_at"`
+}
 type Invitation struct {
 	ID             uuid.UUID `json:"id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -114,6 +121,38 @@ func validRole(role string) bool {
 	return role == RoleOwner || role == RoleAdmin || role == RoleDeveloper || role == RoleViewer
 }
 
+func validWorkspaceRole(role string) bool {
+	return role == RoleAdmin || role == RoleDeveloper || role == RoleViewer
+}
+
+func orgRoleToWorkspaceRole(orgRole string) string {
+	switch orgRole {
+	case RoleOwner, RoleAdmin:
+		return RoleAdmin
+	default:
+		return orgRole
+	}
+}
+
+func (s *Store) seedWorkspaceMembersFromOrg(ctx context.Context, workspaceID, orgID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO workspace_members (workspace_id, user_id, role)
+		SELECT $1, m.user_id,
+			CASE m.role
+				WHEN 'owner' THEN 'admin'
+				WHEN 'admin' THEN 'admin'
+				ELSE m.role
+			END
+		FROM organization_members m
+		WHERE m.organization_id = $2
+		ON CONFLICT DO NOTHING
+	`, workspaceID, orgID)
+	if err != nil {
+		return fmt.Errorf("failed to seed workspace members: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ProvisionPersonal(ctx context.Context, userID uuid.UUID, email string) (Organization, Workspace, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -135,6 +174,9 @@ func (s *Store) ProvisionPersonal(ctx context.Context, userID uuid.UUID, email s
 		return Organization{}, Workspace{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
+		return Organization{}, Workspace{}, err
+	}
+	if err = s.seedWorkspaceMembersFromOrg(ctx, workspace.ID, org.ID); err != nil {
 		return Organization{}, Workspace{}, err
 	}
 	return org, workspace, nil
@@ -275,6 +317,16 @@ func (s *Store) AcceptInvitation(ctx context.Context, token string, userID uuid.
 	`, orgID, userID, role); err != nil {
 		return uuid.Nil, err
 	}
+	wsRole := orgRoleToWorkspaceRole(role)
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO workspace_members (workspace_id, user_id, role)
+		SELECT w.id, $2, $3
+		FROM workspaces w
+		WHERE w.organization_id = $1
+		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role
+	`, orgID, userID, wsRole); err != nil {
+		return uuid.Nil, err
+	}
 	if _, err = tx.Exec(ctx, `
 		UPDATE organization_invitations
 		SET accepted_at = NOW(), accepted_by_user_id = $2
@@ -406,8 +458,12 @@ var (
 	ErrNoDefaultScope      = fmt.Errorf("user has no organization to resolve a default workspace from")
 	ErrInviteEmailMismatch = fmt.Errorf("invitation is for a different email address")
 	ErrInvalidInviteEmail  = fmt.Errorf("invitation email is required")
-	ErrCannotChangeOwnRole = fmt.Errorf("cannot change your own role")
-	ErrCannotChangeOwner   = fmt.Errorf("cannot change the owner role; transfer ownership instead")
+	ErrCannotChangeOwnRole     = fmt.Errorf("cannot change your own role")
+	ErrCannotChangeOwner       = fmt.Errorf("cannot change the owner role; transfer ownership instead")
+	ErrNotOrgMember            = fmt.Errorf("user is not a member of this organization")
+	ErrAlreadyWorkspaceMember  = fmt.Errorf("user is already a member of this workspace")
+	ErrCannotRemoveSelf        = fmt.Errorf("cannot remove yourself from the workspace")
+	ErrProtectedWorkspaceMember = fmt.Errorf("cannot remove organization owner or admin from workspace")
 )
 
 func validName(s string, maxLen int) error {
@@ -440,15 +496,29 @@ func (s *Store) ResolveDefaultWorkspace(ctx context.Context, userID uuid.UUID) (
 	return workspaceID, nil
 }
 
-// WorkspaceBelongsToUser returns the workspace's organization id and the
-// user's role in that organization, or an error if the user is not a member.
 func (s *Store) WorkspaceBelongsToUser(ctx context.Context, workspaceID, userID uuid.UUID) (orgID uuid.UUID, role string, err error) {
+	var orgRole string
 	err = s.pool.QueryRow(ctx, `
 		SELECT w.organization_id, m.role
 		FROM workspaces w
-		JOIN organization_members m ON m.organization_id = w.organization_id
-		WHERE w.id = $1 AND m.user_id = $2
-	`, workspaceID, userID).Scan(&orgID, &role)
+		JOIN organization_members m ON m.organization_id = w.organization_id AND m.user_id = $2
+		WHERE w.id = $1
+	`, workspaceID, userID).Scan(&orgID, &orgRole)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, "", fmt.Errorf("workspace not found or access denied")
+		}
+		return uuid.Nil, "", fmt.Errorf("failed to check workspace membership: %w", err)
+	}
+	if orgRole == RoleOwner {
+		return orgID, RoleOwner, nil
+	}
+	if orgRole == RoleAdmin {
+		return orgID, RoleAdmin, nil
+	}
+	err = s.pool.QueryRow(ctx, `
+		SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID).Scan(&role)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, "", fmt.Errorf("workspace not found or access denied")
@@ -456,6 +526,165 @@ func (s *Store) WorkspaceBelongsToUser(ctx context.Context, workspaceID, userID 
 		return uuid.Nil, "", fmt.Errorf("failed to check workspace membership: %w", err)
 	}
 	return orgID, role, nil
+}
+
+func (s *Store) ListWorkspaceMembers(ctx context.Context, workspaceID uuid.UUID) ([]WorkspaceMember, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT wm.workspace_id, wm.user_id, u.email, wm.role, wm.created_at
+		FROM workspace_members wm
+		JOIN users u ON u.id = wm.user_id
+		WHERE wm.workspace_id = $1
+		ORDER BY wm.created_at
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list workspace members: %w", err)
+	}
+	defer rows.Close()
+	out := []WorkspaceMember{}
+	for rows.Next() {
+		var m WorkspaceMember
+		if err := rows.Scan(&m.WorkspaceID, &m.UserID, &m.Email, &m.Role, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AddWorkspaceMember(ctx context.Context, workspaceID, userID uuid.UUID, role string) (WorkspaceMember, error) {
+	if !validWorkspaceRole(role) {
+		return WorkspaceMember{}, fmt.Errorf("invalid workspace member role")
+	}
+	ws, err := s.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return WorkspaceMember{}, err
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM organization_members WHERE organization_id = $1 AND user_id = $2)
+	`, ws.OrganizationID, userID).Scan(&exists); err != nil {
+		return WorkspaceMember{}, err
+	}
+	if !exists {
+		return WorkspaceMember{}, ErrNotOrgMember
+	}
+	var m WorkspaceMember
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO workspace_members (workspace_id, user_id, role)
+		VALUES ($1, $2, $3)
+		RETURNING workspace_id, user_id, role, created_at
+	`, workspaceID, userID, role).Scan(&m.WorkspaceID, &m.UserID, &m.Role, &m.CreatedAt)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return WorkspaceMember{}, ErrAlreadyWorkspaceMember
+		}
+		return WorkspaceMember{}, fmt.Errorf("failed to add workspace member: %w", err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&m.Email); err != nil {
+		return WorkspaceMember{}, fmt.Errorf("failed to load workspace member email: %w", err)
+	}
+	return m, nil
+}
+
+func (s *Store) SetWorkspaceMemberRole(ctx context.Context, workspaceID, actorID, userID uuid.UUID, role string) error {
+	if actorID == userID {
+		return ErrCannotChangeOwnRole
+	}
+	if !validWorkspaceRole(role) {
+		return fmt.Errorf("invalid workspace member role")
+	}
+	orgRole, err := s.effectiveWorkspaceManageRole(ctx, workspaceID, actorID)
+	if err != nil {
+		return err
+	}
+	if orgRole != RoleOwner && orgRole != RoleAdmin {
+		return fmt.Errorf("forbidden")
+	}
+	targetOrgRole, err := s.orgRoleForWorkspace(ctx, workspaceID, userID)
+	if err != nil {
+		return err
+	}
+	if targetOrgRole == RoleOwner || targetOrgRole == RoleAdmin {
+		return ErrProtectedWorkspaceMember
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE workspace_members SET role = $3 WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID, role)
+	if err != nil {
+		return fmt.Errorf("failed to set workspace member role: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("workspace member not found")
+	}
+	return nil
+}
+
+func (s *Store) RemoveWorkspaceMember(ctx context.Context, workspaceID, actorID, userID uuid.UUID) error {
+	if actorID == userID {
+		return ErrCannotRemoveSelf
+	}
+	orgRole, err := s.effectiveWorkspaceManageRole(ctx, workspaceID, actorID)
+	if err != nil {
+		return err
+	}
+	if orgRole != RoleOwner && orgRole != RoleAdmin {
+		return fmt.Errorf("forbidden")
+	}
+	targetOrgRole, err := s.orgRoleForWorkspace(ctx, workspaceID, userID)
+	if err != nil {
+		return err
+	}
+	if targetOrgRole == RoleOwner || targetOrgRole == RoleAdmin {
+		return ErrProtectedWorkspaceMember
+	}
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID)
+	if err != nil {
+		return fmt.Errorf("failed to remove workspace member: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("workspace member not found")
+	}
+	return nil
+}
+
+func (s *Store) orgRoleForWorkspace(ctx context.Context, workspaceID, userID uuid.UUID) (string, error) {
+	var orgRole string
+	err := s.pool.QueryRow(ctx, `
+		SELECT m.role
+		FROM workspaces w
+		JOIN organization_members m ON m.organization_id = w.organization_id AND m.user_id = $2
+		WHERE w.id = $1
+	`, workspaceID, userID).Scan(&orgRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotOrgMember
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve organization role: %w", err)
+	}
+	return orgRole, nil
+}
+
+func (s *Store) effectiveWorkspaceManageRole(ctx context.Context, workspaceID, userID uuid.UUID) (string, error) {
+	orgRole, err := s.orgRoleForWorkspace(ctx, workspaceID, userID)
+	if err != nil {
+		return "", err
+	}
+	if orgRole == RoleOwner || orgRole == RoleAdmin {
+		return orgRole, nil
+	}
+	var wsRole string
+	err = s.pool.QueryRow(ctx, `
+		SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID).Scan(&wsRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("workspace not found or access denied")
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve workspace role: %w", err)
+	}
+	return wsRole, nil
 }
 
 func (s *Store) GetWorkspace(ctx context.Context, workspaceID uuid.UUID) (Workspace, error) {
@@ -487,7 +716,40 @@ func (s *Store) CreateWorkspace(ctx context.Context, orgID uuid.UUID, name strin
 		}
 		return Workspace{}, fmt.Errorf("failed to create workspace: %w", err)
 	}
+	if err := s.seedWorkspaceMembersFromOrg(ctx, w.ID, orgID); err != nil {
+		return Workspace{}, err
+	}
 	return w, nil
+}
+
+func (s *Store) ListWorkspacesForUser(ctx context.Context, orgID, userID uuid.UUID) ([]Workspace, error) {
+	orgRole, err := s.RoleForUser(ctx, orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if orgRole == RoleOwner || orgRole == RoleAdmin {
+		return s.ListWorkspaces(ctx, orgID)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT w.id, w.organization_id, w.name, w.retention_hours, w.created_at
+		FROM workspaces w
+		JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
+		WHERE w.organization_id = $1
+		ORDER BY w.created_at ASC
+	`, orgID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list workspaces for user: %w", err)
+	}
+	defer rows.Close()
+	out := []Workspace{}
+	for rows.Next() {
+		var w Workspace
+		if err := rows.Scan(&w.ID, &w.OrganizationID, &w.Name, &w.RetentionHours, &w.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListWorkspaces(ctx context.Context, orgID uuid.UUID) ([]Workspace, error) {

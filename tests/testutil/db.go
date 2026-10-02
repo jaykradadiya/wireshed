@@ -42,7 +42,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	_, err := pool.Exec(ctx, `
 		TRUNCATE
 			event_attempts, webhook_events, webhook_endpoints,
-			audit_log, workspace_api_tokens, organization_invitations, organization_members,
+			audit_log, workspace_api_tokens, workspace_members, organization_invitations, organization_members,
 			workspaces, organizations,
 			users, system_configs
 		RESTART IDENTITY CASCADE

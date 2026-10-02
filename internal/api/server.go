@@ -135,6 +135,11 @@ type OrganizationStore interface {
 	GetOrganization(ctx context.Context, orgID uuid.UUID) (organization.Organization, error)
 	SetOrganizationActive(ctx context.Context, orgID uuid.UUID, active bool) error
 	TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID uuid.UUID) error
+	ListWorkspacesForUser(ctx context.Context, orgID, userID uuid.UUID) ([]organization.Workspace, error)
+	ListWorkspaceMembers(ctx context.Context, workspaceID uuid.UUID) ([]organization.WorkspaceMember, error)
+	AddWorkspaceMember(ctx context.Context, workspaceID, userID uuid.UUID, role string) (organization.WorkspaceMember, error)
+	SetWorkspaceMemberRole(ctx context.Context, workspaceID, actorID, userID uuid.UUID, role string) error
+	RemoveWorkspaceMember(ctx context.Context, workspaceID, actorID, userID uuid.UUID) error
 }
 
 type Dispatcher interface {
@@ -323,6 +328,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/organizations/{id}/workspaces", s.handleListWorkspaces)
 	s.mux.HandleFunc("PATCH /v1/workspaces/{id}", s.handleUpdateWorkspace)
 	s.mux.HandleFunc("DELETE /v1/workspaces/{id}", s.handleDeleteWorkspace)
+	s.mux.HandleFunc("GET /v1/workspaces/{id}/members", s.handleListWorkspaceMembers)
+	s.mux.HandleFunc("POST /v1/workspaces/{id}/members", s.handleAddWorkspaceMember)
+	s.mux.HandleFunc("PATCH /v1/workspaces/{id}/members/{userID}", s.handleSetWorkspaceMemberRole)
+	s.mux.HandleFunc("DELETE /v1/workspaces/{id}/members/{userID}", s.handleRemoveWorkspaceMember)
 	s.mux.HandleFunc("POST /v1/workspaces/{id}/tokens", s.handleCreateWorkspaceToken)
 	s.mux.HandleFunc("GET /v1/workspaces/{id}/tokens", s.handleListWorkspaceTokens)
 	s.mux.HandleFunc("DELETE /v1/workspace-tokens/{id}", s.handleRevokeWorkspaceToken)
@@ -689,22 +698,31 @@ func (s *Server) requireOrganizationRole(r *http.Request, orgID uuid.UUID, allow
 	return nil, false
 }
 
-// requireWorkspaceRole resolves a workspace to its organization and delegates
-// to requireOrganizationRole, additionally returning the resolved org id so
-// callers can audit against it.
 func (s *Server) requireWorkspaceRole(r *http.Request, workspaceID uuid.UUID, allowed ...string) (*auth.Claims, uuid.UUID, bool) {
 	if s.organizations == nil {
 		return nil, uuid.Nil, false
 	}
-	ws, err := s.organizations.GetWorkspace(r.Context(), workspaceID)
+	if s.isSuperAdmin(r) {
+		ws, err := s.organizations.GetWorkspace(r.Context(), workspaceID)
+		if err != nil {
+			return nil, uuid.Nil, false
+		}
+		return s.extractClaims(r), ws.OrganizationID, true
+	}
+	claims := s.extractClaims(r)
+	if claims == nil {
+		return nil, uuid.Nil, false
+	}
+	orgID, role, err := s.organizations.WorkspaceBelongsToUser(r.Context(), workspaceID, claims.UserID)
 	if err != nil {
 		return nil, uuid.Nil, false
 	}
-	claims, ok := s.requireOrganizationRole(r, ws.OrganizationID, allowed...)
-	if !ok {
-		return nil, uuid.Nil, false
+	for _, candidate := range allowed {
+		if role == candidate {
+			return claims, orgID, true
+		}
 	}
-	return claims, ws.OrganizationID, true
+	return nil, uuid.Nil, false
 }
 
 func (s *Server) handleListOrganizations(w http.ResponseWriter, r *http.Request) {
@@ -776,11 +794,12 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid organization id")
 		return
 	}
-	if _, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+	claims, ok := s.requireOrganizationRole(r, orgID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer)
+	if !ok || claims == nil {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	items, err := s.organizations.ListWorkspaces(r.Context(), orgID)
+	items, err := s.organizations.ListWorkspacesForUser(r.Context(), orgID, claims.UserID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list workspaces")
 		return
@@ -893,6 +912,127 @@ func (s *Server) handleListWorkspaceTokens(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": items})
+}
+
+func (s *Server) handleListWorkspaceMembers(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	if _, _, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	items, err := s.organizations.ListWorkspaceMembers(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list workspace members")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": items})
+}
+
+func (s *Server) handleAddWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		UserID uuid.UUID `json:"user_id"`
+		Role   string    `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	member, err := s.organizations.AddWorkspaceMember(r.Context(), workspaceID, body.UserID, body.Role)
+	if err != nil {
+		if errors.Is(err, organization.ErrNotOrgMember) || errors.Is(err, organization.ErrAlreadyWorkspaceMember) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "workspace_member.added", ResourceType: "workspace_member", ResourceID: &body.UserID})
+	writeJSON(w, http.StatusCreated, map[string]any{"member": member})
+}
+
+func (s *Server) handleSetWorkspaceMemberRole(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	targetUserID, err := uuid.Parse(r.PathValue("userID"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.organizations.SetWorkspaceMemberRole(r.Context(), workspaceID, claims.UserID, targetUserID, body.Role); err != nil {
+		if errors.Is(err, organization.ErrCannotChangeOwnRole) || errors.Is(err, organization.ErrProtectedWorkspaceMember) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err.Error() == "forbidden" {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "workspace_member.role_changed", ResourceType: "workspace_member", ResourceID: &targetUserID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRemoveWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	workspaceID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	targetUserID, err := uuid.Parse(r.PathValue("userID"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
+	if !ok || claims == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := s.organizations.RemoveWorkspaceMember(r.Context(), workspaceID, claims.UserID, targetUserID); err != nil {
+		if errors.Is(err, organization.ErrCannotRemoveSelf) || errors.Is(err, organization.ErrProtectedWorkspaceMember) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err.Error() == "forbidden" {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "workspace_member.removed", ResourceType: "workspace_member", ResourceID: &targetUserID})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleRevokeWorkspaceToken(w http.ResponseWriter, r *http.Request) {

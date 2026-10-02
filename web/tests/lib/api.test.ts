@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acceptInvitation,
+  addWorkspaceMember,
   createEndpoint,
   createInvitation,
   EVENT_PAGE_SIZE,
@@ -8,8 +9,11 @@ import {
   getAdminOrganizations,
   listEndpoints,
   listEvents,
+  listWorkspaceMembers,
   replayEvent,
+  removeWorkspaceMember,
   setAdminKey,
+  setWorkspaceMemberRole,
 } from '@/lib/api'
 
 function okJSON(body: unknown) {
@@ -153,5 +157,61 @@ describe('api client', () => {
     expect(path).toBe('/v1/invitations/accept')
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toEqual({ token: 'abc123token' })
+  })
+
+  it('lists workspace members', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        members: [
+          {
+            workspace_id: 'ws-1',
+            user_id: 'u-1',
+            email: 'a@example.com',
+            role: 'developer',
+            created_at: '',
+          },
+        ],
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const members = await listWorkspaceMembers('ws-1')
+    expect(members).toHaveLength(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/workspaces/ws-1/members')
+  })
+
+  it('adds and updates workspace members', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        okJSON({
+          member: {
+            workspace_id: 'ws-1',
+            user_id: 'u-2',
+            email: 'b@example.com',
+            role: 'viewer',
+            created_at: '',
+          },
+        }),
+      )
+      .mockResolvedValueOnce({ ok: true, status: 204, text: async () => '' })
+    vi.stubGlobal('fetch', fetchMock)
+    const member = await addWorkspaceMember('ws-1', 'u-2', 'viewer')
+    expect(member.user_id).toBe('u-2')
+    await setWorkspaceMemberRole('ws-1', 'u-2', 'developer')
+    const addCall = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(addCall[0]).toBe('/v1/workspaces/ws-1/members')
+    expect(JSON.parse(String(addCall[1].body))).toEqual({ user_id: 'u-2', role: 'viewer' })
+    const patchCall = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(patchCall[0]).toBe('/v1/workspaces/ws-1/members/u-2')
+    expect(patchCall[1].method).toBe('PATCH')
+  })
+
+  it('removes workspace members', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    vi.stubGlobal('fetch', fetchMock)
+    await removeWorkspaceMember('ws-1', 'u-2')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/workspaces/ws-1/members/u-2')
+    expect(init.method).toBe('DELETE')
   })
 })

@@ -25,6 +25,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { WorkspaceTeamMembers } from '../../workspaces/WorkspaceTeamMembers'
 
 type Props = {
   organizations: Organization[]
@@ -313,9 +314,12 @@ export function OrganizationsTab({ organizations, onChanged, onError }: Props) {
                             <CopyButton value={ws.id} />
                           </CardDescription>
                         </CardHeader>
-                        <CardContent className="p-4 pt-1 text-xs text-muted-foreground flex justify-between items-center border-t border-border/40 mt-2">
-                          <span>Created {new Date(ws.created_at).toLocaleDateString()}</span>
-                          <span className="text-[11px] text-foreground font-medium">Tenant Isolated</span>
+                        <CardContent className="p-4 pt-1 text-xs text-muted-foreground">
+                          <div className="flex justify-between items-center border-t border-border/40 pt-2">
+                            <span>Created {new Date(ws.created_at).toLocaleDateString()}</span>
+                            <span className="text-[11px] text-foreground font-medium">Tenant Isolated</span>
+                          </div>
+                          <WorkspaceTeamMembers workspaceId={ws.id} />
                         </CardContent>
                       </Card>
                     ))}

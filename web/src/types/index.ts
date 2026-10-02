@@ -144,6 +144,8 @@ export type BridgeFrame = DispatchFrame | UpdatedFrame | { type: string }
 
 export type OrgRole = 'owner' | 'admin' | 'developer' | 'viewer'
 
+export type WorkspaceRole = 'admin' | 'developer' | 'viewer'
+
 export interface Organization {
   id: string
   name: string
@@ -165,6 +167,14 @@ export interface OrgMember {
   user_id: string
   email: string
   role: OrgRole
+  created_at: string
+}
+
+export interface WorkspaceMember {
+  workspace_id: string
+  user_id: string
+  email: string
+  role: WorkspaceRole
   created_at: string
 }
 

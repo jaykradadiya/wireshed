@@ -26,6 +26,7 @@ type Props = {
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
+  onOpenWorkspaceSettings: () => void
 }
 
 export function TopBar({
@@ -47,6 +48,7 @@ export function TopBar({
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
+  onOpenWorkspaceSettings,
 }: Props) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
@@ -54,7 +56,11 @@ export function TopBar({
       <Separator orientation="vertical" className="h-5" />
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {user ? (
-          <ScopeSwitcher canManageOrg={canManageOrg} onOpenOrgSettings={onOpenOrgSettings} />
+          <ScopeSwitcher
+            canManageOrg={canManageOrg}
+            onOpenOrgSettings={onOpenOrgSettings}
+            onOpenWorkspaceSettings={onOpenWorkspaceSettings}
+          />
         ) : null}
         <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
           Switch

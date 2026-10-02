@@ -8,12 +8,14 @@ import { EndpointPanel } from './components/endpoints/EndpointPanel'
 import { AuthModal } from './components/auth/AuthModal'
 import { AdminPage } from './components/admin/AdminPage'
 import { OrgSettingsModal } from './components/organizations/OrgSettingsModal'
+import { WorkspaceSettingsModal } from './components/workspaces/WorkspaceSettingsModal'
 import { DeadLetterPanel } from './components/endpoints/DeadLetterPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { useBridge } from './hooks/useBridge'
 import { useEndpoints } from './hooks/useEndpoints'
 import { useEventDetail, useEvents } from './hooks/useEvents'
 import { useOrganizations, useOrgMembers } from './hooks/useOrganizations'
+import { useWorkspaces } from './hooks/useWorkspaces'
 import { buildEventViews } from './lib/eventViews'
 import { replayDisabledReason } from './lib/forwarding'
 import { useScope } from './lib/ScopeContext'
@@ -79,6 +81,7 @@ export default function App() {
     () => typeof window !== 'undefined' && window.location.hash.startsWith('#admin'),
   )
   const [orgSettingsOpen, setOrgSettingsOpen] = useState(false)
+  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false)
   const [claimNudgeCount, setClaimNudgeCount] = useState<number | null>(null)
   const [claimBusy, setClaimBusy] = useState(false)
   const [sharedEndpoints, setSharedEndpoints] = useState<Endpoint[]>(() => {
@@ -97,6 +100,11 @@ export default function App() {
   const { organizations, mutate: mutateOrganizations } = useOrganizations()
   const orgIdForSettings = organizationId || organizations[0]?.id || null
   const { members } = useOrgMembers(orgIdForSettings)
+  const { workspaces } = useWorkspaces(orgIdForSettings)
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === workspaceId) ?? null,
+    [workspaces, workspaceId],
+  )
 
   function addSharedEndpoint(ep: Endpoint) {
     let normalizedEp = ep
@@ -666,6 +674,7 @@ export default function App() {
         }
       }}
       onOpenOrgSettings={() => setOrgSettingsOpen(true)}
+      onOpenWorkspaceSettings={() => setWorkspaceSettingsOpen(true)}
     >
       <div className="flex h-full min-h-0 flex-col">
         {claimNudgeCount != null && claimNudgeCount > 0 ? (
@@ -864,6 +873,17 @@ export default function App() {
           orgId={orgIdForSettings}
           currentUserId={user?.id ?? null}
           onClose={() => setOrgSettingsOpen(false)}
+        />
+      ) : null}
+
+      {workspaceId && orgIdForSettings && activeWorkspace ? (
+        <WorkspaceSettingsModal
+          open={workspaceSettingsOpen}
+          workspaceId={workspaceId}
+          workspaceName={activeWorkspace.name}
+          organizationId={orgIdForSettings}
+          currentUserId={user?.id ?? null}
+          onClose={() => setWorkspaceSettingsOpen(false)}
         />
       ) : null}
     </DashboardLayout>

@@ -19,7 +19,7 @@ export function SecretToast({ slug, secret, publicUrl, onDismiss }: Props) {
             <div>
               <div className="text-sm font-semibold">Endpoint created</div>
               <p className="mt-1 mb-0 text-xs text-muted-foreground">
-                Copy the bridge secret now — it may not be shown again.
+                Copy the URL. Secret is saved in this browser for forwarding.
               </p>
             </div>
             <Button

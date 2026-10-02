@@ -1,4 +1,3 @@
-import { Share2Icon } from 'lucide-react'
 import { CorsRequirements } from '../CorsRequirements'
 import { CopyButton } from '../ui/CopyButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -76,17 +75,7 @@ export function EndpointControls({
             <CopyButton value={publicUrl} />
             {shareUrl ? (
               <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => navigator.clipboard.writeText(shareUrl)}
-                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                  title="Copy cross-device share link"
-                >
-                  <Share2Icon className="size-3" />
-                  Share Link
-                </Button>
+                <CopyButton value={shareUrl} label="Share Link" />
               </div>
             ) : null}
           </div>
@@ -113,7 +102,7 @@ export function EndpointControls({
       {!hasBridgeToken ? (
         <Alert variant="destructive" className="mt-2">
           <AlertDescription>
-            Bridge token missing — open Edit and paste the secret_key, or create a new endpoint.
+            Bridge secret missing — open Edit and paste the secret from create, or create a new endpoint.
           </AlertDescription>
         </Alert>
       ) : null}

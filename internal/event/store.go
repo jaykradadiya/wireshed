@@ -1,10 +1,12 @@
 package event
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -182,7 +184,7 @@ func (s *Store) CreateReceived(ctx context.Context, in CreateInput) (Event, erro
 		Headers:          headersJSON,
 		QueryParams:      queryJSON,
 		Body:             bodyJSON,
-		RawBody:          string(in.RawBody),
+		RawBody:          strings.ToValidUTF8(string(bytes.ReplaceAll(in.RawBody, []byte{0}, []byte("\ufffd"))), "\ufffd"),
 		ContentType:      in.ContentType,
 		IPAddress:        in.IPAddress,
 		ForwardingStatus: StatusReceived,
@@ -312,7 +314,7 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 			attemptNumber = currentAttempts + 1
 			delay := time.Duration(delaySeconds) * time.Second
 			if attemptNumber > 1 && in.RetryBackoffMultiplier > 1 {
-				delay = time.Duration(float64(delay) * in.RetryBackoffMultiplier)
+				delay = time.Duration(float64(delay) * math.Pow(in.RetryBackoffMultiplier, float64(attemptNumber-1)))
 			}
 			if attemptNumber < maxAttempts {
 				status = StatusRetryScheduled
@@ -430,12 +432,11 @@ func (s *Store) ListPendingForEndpoint(ctx context.Context, endpointID uuid.UUID
 		SELECT `+eventColumns+`
 		FROM webhook_events
 		WHERE endpoint_id = $1
-		  AND forwarding_status IN ($2, $3, $4, $5)
-		  AND (forwarding_status != $3 OR attempt_count < $6)
+		  AND forwarding_status IN ($2, $3)
 		  AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
 		ORDER BY received_at ASC
-		LIMIT $7
-	`, endpointID, StatusQueued, StatusFailed, StatusForwarding, StatusRetryScheduled, MaxAutoForwardAttempts, limit)
+		LIMIT $4
+	`, endpointID, StatusQueued, StatusRetryScheduled, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list pending events: %w", err)
 	}
@@ -505,7 +506,7 @@ func (s *Store) ReclaimStaleForwarding(ctx context.Context, olderThan time.Durat
 		UPDATE webhook_events
 		SET forwarding_status = $1
 		WHERE forwarding_status = $2
-		  AND received_at < NOW() - $3::interval
+		  AND COALESCE((SELECT MAX(created_at) FROM event_delivery_timeline t WHERE t.event_id = webhook_events.id AND t.type = 'dispatched'), received_at) < NOW() - $3::interval
 		RETURNING id
 	`, StatusQueued, StatusForwarding, fmt.Sprintf("%d seconds", int(olderThan.Seconds())))
 	if err != nil {
@@ -780,7 +781,7 @@ func (s *Store) ClaimReplayJob(ctx context.Context) (ReplayJob, bool, error) {
 		SELECT id, endpoint_id, requested_by_user_id, status, total_events, dispatched_count, failed_count, last_error, created_at, started_at, finished_at
 		FROM replay_jobs
 		WHERE status IN ($1, $2)
-		ORDER BY created_at ASC
+		ORDER BY started_at ASC NULLS FIRST, created_at ASC
 		LIMIT 1
 		FOR UPDATE SKIP LOCKED
 	`, ReplayJobPending, ReplayJobRunning).Scan(
@@ -793,12 +794,10 @@ func (s *Store) ClaimReplayJob(ctx context.Context) (ReplayJob, bool, error) {
 	if err != nil {
 		return ReplayJob{}, false, fmt.Errorf("failed to claim replay job: %w", err)
 	}
-	if job.Status == ReplayJobPending {
-		if _, err := tx.Exec(ctx, `UPDATE replay_jobs SET status = $1, started_at = NOW() WHERE id = $2`, ReplayJobRunning, job.ID); err != nil {
-			return ReplayJob{}, false, err
-		}
-		job.Status = ReplayJobRunning
+	if _, err := tx.Exec(ctx, `UPDATE replay_jobs SET status = $1, started_at = NOW() WHERE id = $2`, ReplayJobRunning, job.ID); err != nil {
+		return ReplayJob{}, false, err
 	}
+	job.Status = ReplayJobRunning
 	if err := tx.Commit(ctx); err != nil {
 		return ReplayJob{}, false, err
 	}

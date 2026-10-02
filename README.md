@@ -23,9 +23,11 @@ cd web && npm install && npm run dev
 
 ## Docs
 
-See [docs/README.md](docs/README.md) for architecture, system design, data model, protocols, and how to extend.
+See [docs/README.md](docs/README.md) for architecture, protocols, and deploy.
 
-Production self-host: [docs/deploy.md](docs/deploy.md) (VPS + Compose, env, managed DB options).
+Dashboard (core + advanced org / DLQ / admin): [docs/dashboard.md](docs/dashboard.md).
+
+Production self-host: [docs/deploy.md](docs/deploy.md).
 
 ## Stack
 

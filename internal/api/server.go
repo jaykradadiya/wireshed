@@ -45,8 +45,7 @@ type EndpointStore interface {
 	ListByDevice(ctx context.Context, deviceID string) ([]endpoint.Endpoint, error)
 	ListByUserAndDevice(ctx context.Context, userID uuid.UUID, deviceID string) ([]endpoint.Endpoint, error)
 	ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]endpoint.Endpoint, error)
-	ListByWorkspaceAndEnvironment(ctx context.Context, workspaceID uuid.UUID, environmentID *uuid.UUID) ([]endpoint.Endpoint, error)
-	ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID) (int64, error)
+	ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID, workspaceID *uuid.UUID) (int64, error)
 	GetByID(ctx context.Context, id uuid.UUID) (endpoint.Endpoint, error)
 	GetBySlug(ctx context.Context, slug string) (endpoint.Endpoint, error)
 	GetActiveBySlug(ctx context.Context, slug string) (endpoint.Endpoint, error)
@@ -110,26 +109,22 @@ type MetricsCollector interface {
 }
 
 type OrganizationStore interface {
-	ProvisionPersonal(ctx context.Context, userID uuid.UUID, email string) (organization.Organization, organization.Workspace, organization.Environment, error)
+	ProvisionPersonal(ctx context.Context, userID uuid.UUID, email string) (organization.Organization, organization.Workspace, error)
 	ListForUser(ctx context.Context, userID uuid.UUID) ([]organization.Organization, error)
+	ListAll(ctx context.Context) ([]organization.Organization, error)
 	ListMembers(ctx context.Context, orgID uuid.UUID) ([]organization.Member, error)
 	RoleForUser(ctx context.Context, orgID, userID uuid.UUID) (string, error)
-	SetMemberRole(ctx context.Context, orgID, userID uuid.UUID, role string) error
-	CreateInvitation(ctx context.Context, orgID, actorID uuid.UUID, role string) (organization.Invitation, string, error)
-	AcceptInvitation(ctx context.Context, token string, userID uuid.UUID) (uuid.UUID, error)
+	SetMemberRole(ctx context.Context, orgID, actorID, userID uuid.UUID, role string) error
+	CreateInvitation(ctx context.Context, orgID, actorID uuid.UUID, role, email string) (organization.Invitation, string, error)
+	AcceptInvitation(ctx context.Context, token string, userID uuid.UUID, userEmail string) (uuid.UUID, error)
 	Audit(ctx context.Context, orgID *uuid.UUID, actorID *uuid.UUID, action, resource string, resourceID *uuid.UUID, reason string) error
-	ResolveDefaultScope(ctx context.Context, userID uuid.UUID) (workspaceID, environmentID uuid.UUID, err error)
+	ResolveDefaultWorkspace(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	WorkspaceBelongsToUser(ctx context.Context, workspaceID, userID uuid.UUID) (orgID uuid.UUID, role string, err error)
-	EnvironmentBelongsToWorkspace(ctx context.Context, environmentID, workspaceID uuid.UUID) (bool, error)
 	GetWorkspace(ctx context.Context, workspaceID uuid.UUID) (organization.Workspace, error)
 	CreateWorkspace(ctx context.Context, orgID uuid.UUID, name string) (organization.Workspace, error)
 	ListWorkspaces(ctx context.Context, orgID uuid.UUID) ([]organization.Workspace, error)
 	UpdateWorkspace(ctx context.Context, workspaceID uuid.UUID, in organization.UpdateWorkspaceInput) (organization.Workspace, error)
 	DeleteWorkspace(ctx context.Context, workspaceID uuid.UUID) error
-	CreateEnvironment(ctx context.Context, workspaceID uuid.UUID, name string) (organization.Environment, error)
-	ListEnvironments(ctx context.Context, workspaceID uuid.UUID) ([]organization.Environment, error)
-	DeleteEnvironment(ctx context.Context, environmentID uuid.UUID) error
-	WorkspaceIDForEnvironment(ctx context.Context, environmentID uuid.UUID) (uuid.UUID, error)
 	CreateAPIToken(ctx context.Context, workspaceID, actorID uuid.UUID, name string, scopes []string, endpointIDs []uuid.UUID) (organization.APIToken, string, error)
 	ListAPITokens(ctx context.Context, workspaceID uuid.UUID) ([]organization.APIToken, error)
 	RevokeAPIToken(ctx context.Context, tokenID uuid.UUID) error
@@ -268,45 +263,48 @@ const replayJobBatchSize = 25
 // across ticks instead of saturating a single browser tab's fetch
 // concurrency. strict_ordering is respected via forwardEvent's own guard.
 func (s *Server) processReplayJobs(ctx context.Context) {
-	job, ok, err := s.events.ClaimReplayJob(ctx)
-	if err != nil {
-		s.logger.Error("failed to claim replay job", "error", err)
-		return
-	}
-	if !ok {
-		return
-	}
-	ep, err := s.endpoints.GetByID(ctx, job.EndpointID)
-	if err != nil {
-		_ = s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobFailed)
-		return
-	}
-	if ep.IsPaused || !s.hub.HasClients(ep.Slug) {
-		return
-	}
-	batch, err := s.events.NextReplayJobEvents(ctx, job.ID, replayJobBatchSize)
-	if err != nil {
-		s.logger.Error("failed to list next replay job events", "error", err, "job_id", job.ID)
-		return
-	}
-	for _, ev := range batch {
-		dispatchErr := ""
-		if !s.forwardEvent(ep, ev) {
-			dispatchErr = "no bridge clients connected or waiting for prior delivery"
+	for attempt := 0; attempt < 5; attempt++ {
+		job, ok, err := s.events.ClaimReplayJob(ctx)
+		if err != nil {
+			s.logger.Error("failed to claim replay job", "error", err)
+			return
 		}
-		if err := s.events.MarkReplayEventDispatched(ctx, job.ID, ev.ID, dispatchErr); err != nil {
-			s.logger.Error("failed to mark replay event dispatched", "error", err, "job_id", job.ID)
+		if !ok {
+			return
 		}
-	}
-	pending, err := s.events.CountPendingReplayJobEvents(ctx, job.ID)
-	if err != nil {
-		s.logger.Error("failed to count pending replay job events", "error", err, "job_id", job.ID)
+		ep, err := s.endpoints.GetByID(ctx, job.EndpointID)
+		if err != nil {
+			_ = s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobFailed)
+			return
+		}
+		if ep.IsPaused || !s.hub.HasClients(ep.Slug) {
+			continue
+		}
+		batch, err := s.events.NextReplayJobEvents(ctx, job.ID, replayJobBatchSize)
+		if err != nil {
+			s.logger.Error("failed to list next replay job events", "error", err, "job_id", job.ID)
+			return
+		}
+		for _, ev := range batch {
+			dispatchErr := ""
+			if !s.forwardEvent(ep, ev) {
+				dispatchErr = "no bridge clients connected or waiting for prior delivery"
+			}
+			if err := s.events.MarkReplayEventDispatched(ctx, job.ID, ev.ID, dispatchErr); err != nil {
+				s.logger.Error("failed to mark replay event dispatched", "error", err, "job_id", job.ID)
+			}
+		}
+		pending, err := s.events.CountPendingReplayJobEvents(ctx, job.ID)
+		if err != nil {
+			s.logger.Error("failed to count pending replay job events", "error", err, "job_id", job.ID)
+			return
+		}
+		if pending == 0 {
+			if err := s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobCompleted); err != nil {
+				s.logger.Error("failed to finish replay job", "error", err, "job_id", job.ID)
+			}
+		}
 		return
-	}
-	if pending == 0 {
-		if err := s.events.FinishReplayJob(ctx, job.ID, event.ReplayJobCompleted); err != nil {
-			s.logger.Error("failed to finish replay job", "error", err, "job_id", job.ID)
-		}
 	}
 }
 
@@ -325,9 +323,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/organizations/{id}/workspaces", s.handleListWorkspaces)
 	s.mux.HandleFunc("PATCH /v1/workspaces/{id}", s.handleUpdateWorkspace)
 	s.mux.HandleFunc("DELETE /v1/workspaces/{id}", s.handleDeleteWorkspace)
-	s.mux.HandleFunc("POST /v1/workspaces/{id}/environments", s.handleCreateEnvironment)
-	s.mux.HandleFunc("GET /v1/workspaces/{id}/environments", s.handleListEnvironments)
-	s.mux.HandleFunc("DELETE /v1/environments/{id}", s.handleDeleteEnvironment)
 	s.mux.HandleFunc("POST /v1/workspaces/{id}/tokens", s.handleCreateWorkspaceToken)
 	s.mux.HandleFunc("GET /v1/workspaces/{id}/tokens", s.handleListWorkspaceTokens)
 	s.mux.HandleFunc("DELETE /v1/workspace-tokens/{id}", s.handleRevokeWorkspaceToken)
@@ -343,6 +338,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/admin/config", s.adminOnly(s.handleAdminGetConfig))
 	s.mux.HandleFunc("PATCH /v1/admin/config", s.adminOnly(s.handleAdminPatchConfig))
 	s.mux.HandleFunc("GET /v1/admin/endpoints", s.adminOnly(s.handleAdminEndpoints))
+	s.mux.HandleFunc("GET /v1/admin/organizations", s.adminOnly(s.handleAdminOrganizations))
 
 	s.mux.HandleFunc("POST /v1/endpoints", s.handleCreateEndpoint)
 	s.mux.HandleFunc("GET /v1/endpoints", s.handleListEndpoints)
@@ -379,6 +375,10 @@ func (s *Server) extractClaims(r *http.Request) *auth.Claims {
 	token := strings.TrimPrefix(authHeader, "Bearer ")
 	claims, err := s.users.ParseToken(token)
 	if err != nil {
+		return nil
+	}
+	user, err := s.users.GetByID(r.Context(), claims.UserID)
+	if err != nil || !user.IsActive {
 		return nil
 	}
 	return &claims
@@ -466,7 +466,7 @@ func (s *Server) canMutateEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
 	if ep.WorkspaceID != nil {
 		tc := s.extractTokenContext(r)
 		if tc != nil && tc.WorkspaceID == *ep.WorkspaceID &&
-			(tokenAllows(tc, organization.ScopeEndpointsWrite, ep.ID) || tokenAllows(tc, organization.ScopeEventsWrite, ep.ID)) {
+			tokenAllows(tc, organization.ScopeEndpointsWrite, ep.ID) {
 			return true
 		}
 	}
@@ -580,7 +580,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.organizations != nil {
-		if _, _, _, err := s.organizations.ProvisionPersonal(r.Context(), u.ID, u.Email); err != nil {
+		if _, _, err := s.organizations.ProvisionPersonal(r.Context(), u.ID, u.Email); err != nil {
 			s.logger.Error("failed to provision personal organization", "error", err, "user_id", u.ID)
 			writeError(w, http.StatusInternalServerError, "failed to provision personal workspace")
 			return
@@ -650,7 +650,17 @@ func (s *Server) handleClaimEndpoints(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "X-Device-ID required")
 		return
 	}
-	claimed, err := s.endpoints.ClaimDeviceEndpoints(r.Context(), deviceID, claims.UserID)
+	var workspaceID *uuid.UUID
+	if s.organizations != nil {
+		ws, err := s.organizations.ResolveDefaultWorkspace(r.Context(), claims.UserID)
+		if err != nil {
+			s.logger.Error("failed to resolve default workspace for claim", "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to claim endpoints")
+			return
+		}
+		workspaceID = &ws
+	}
+	claimed, err := s.endpoints.ClaimDeviceEndpoints(r.Context(), deviceID, claims.UserID, workspaceID)
 	if err != nil {
 		s.logger.Error("failed to claim endpoints", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to claim endpoints")
@@ -834,91 +844,10 @@ func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "workspace.deleted", ResourceType: "workspace", ResourceID: &workspaceID})
+	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: nil, ActorUserID: &claims.UserID, Action: "workspace.deleted", ResourceType: "workspace", ResourceID: &workspaceID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request) {
-	workspaceID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid workspace id")
-		return
-	}
-	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
-	if !ok || claims == nil {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	var body struct {
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	env, err := s.organizations.CreateEnvironment(r.Context(), workspaceID, body.Name)
-	if err != nil {
-		if errors.Is(err, organization.ErrDuplicateName) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "environment.created", ResourceType: "environment", ResourceID: &env.ID})
-	writeJSON(w, http.StatusCreated, map[string]any{"environment": env})
-}
-
-func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request) {
-	workspaceID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid workspace id")
-		return
-	}
-	if _, _, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin, organization.RoleDeveloper, organization.RoleViewer); !ok {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	items, err := s.organizations.ListEnvironments(r.Context(), workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list environments")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"environments": items})
-}
-
-func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request) {
-	environmentID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid environment id")
-		return
-	}
-	workspaceID, err := s.organizations.WorkspaceIDForEnvironment(r.Context(), environmentID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "environment not found")
-		return
-	}
-	claims, orgID, ok := s.requireWorkspaceRole(r, workspaceID, organization.RoleOwner, organization.RoleAdmin)
-	if !ok || claims == nil {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	if err := s.organizations.DeleteEnvironment(r.Context(), environmentID); err != nil {
-		if errors.Is(err, organization.ErrWorkspaceNotEmpty) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_ = s.organizations.AuditWithInput(r.Context(), organization.AuditInput{OrganizationID: &orgID, WorkspaceID: &workspaceID, ActorUserID: &claims.UserID, Action: "environment.deleted", ResourceType: "environment", ResourceID: &environmentID})
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// handleCreateWorkspaceToken, handleListWorkspaceTokens, and
-// handleRevokeWorkspaceToken are JWT-only — they always go through
-// requireWorkspaceRole and never consult extractTokenContext, so a workspace
-// token can never mint or manage other workspace tokens.
 func (s *Server) handleCreateWorkspaceToken(w http.ResponseWriter, r *http.Request) {
 	workspaceID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -1122,7 +1051,11 @@ func (s *Server) handleTransferOwnership(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.organizations.TransferOwnership(r.Context(), orgID, claims.UserID, body.NewOwnerUserID); err != nil {
+	fromUserID := claims.UserID
+	if s.isSuperAdmin(r) {
+		fromUserID = uuid.Nil
+	}
+	if err := s.organizations.TransferOwnership(r.Context(), orgID, fromUserID, body.NewOwnerUserID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1146,13 +1079,14 @@ func (s *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Role string `json:"role"`
+		Role  string `json:"role"`
+		Email string `json:"email"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	invite, token, err := s.organizations.CreateInvitation(r.Context(), orgID, claims.UserID, body.Role)
+	invite, token, err := s.organizations.CreateInvitation(r.Context(), orgID, claims.UserID, body.Role, body.Email)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1174,8 +1108,12 @@ func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invite token required")
 		return
 	}
-	orgID, err := s.organizations.AcceptInvitation(r.Context(), body.Token, claims.UserID)
+	orgID, err := s.organizations.AcceptInvitation(r.Context(), body.Token, claims.UserID, claims.Email)
 	if err != nil {
+		if errors.Is(err, organization.ErrInviteEmailMismatch) {
+			writeError(w, http.StatusForbidden, "invitation is for a different email address")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid or expired invitation")
 		return
 	}
@@ -1207,7 +1145,11 @@ func (s *Server) handleSetOrganizationMemberRole(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.organizations.SetMemberRole(r.Context(), orgID, userID, body.Role); err != nil {
+	if err := s.organizations.SetMemberRole(r.Context(), orgID, claims.UserID, userID, body.Role); err != nil {
+		if errors.Is(err, organization.ErrCannotChangeOwnRole) || errors.Is(err, organization.ErrCannotChangeOwner) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1330,6 +1272,19 @@ func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
 }
 
+func (s *Server) handleAdminOrganizations(w http.ResponseWriter, r *http.Request) {
+	if s.organizations == nil {
+		writeError(w, http.StatusServiceUnavailable, "organizations unavailable")
+		return
+	}
+	list, err := s.organizations.ListAll(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list all organizations")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"organizations": list})
+}
+
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	ep, err := s.endpoints.GetActiveBySlug(r.Context(), slug)
@@ -1420,7 +1375,12 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		if sent {
 			select {
 			case ack := <-waiter:
-				if ack.Error == "" && ack.StatusCode > 0 && ack.StatusCode < 400 {
+				s.unregisterWaiter(ev.ID)
+				if ack.Error != "" {
+					writeError(w, http.StatusBadGateway, fmt.Sprintf("bridge error: %s", ack.Error))
+					return
+				}
+				if ack.StatusCode > 0 {
 					for k, v := range ack.Headers {
 						if isForwardResponseHeaderAllowed(k) {
 							w.Header().Set(k, v)
@@ -1428,13 +1388,16 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 					}
 					w.WriteHeader(ack.StatusCode)
 					_, _ = w.Write([]byte(ack.Body))
-					s.unregisterWaiter(ev.ID)
 					return
 				}
 			case <-time.After(10 * time.Second):
+				s.unregisterWaiter(ev.ID)
+				writeError(w, http.StatusGatewayTimeout, "timeout waiting for bridge delivery")
+				return
 			}
+		} else {
+			s.unregisterWaiter(ev.ID)
 		}
-		s.unregisterWaiter(ev.ID)
 	} else {
 		s.forwardEvent(ep, ev)
 	}
@@ -1633,7 +1596,6 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		CustomResponseCode int        `json:"custom_response_code"`
 		CustomResponseBody string     `json:"custom_response_body"`
 		WorkspaceID        *uuid.UUID `json:"workspace_id"`
-		EnvironmentID      *uuid.UUID `json:"environment_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1664,7 +1626,7 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		vis = endpoint.VisibilityPrivate
 	}
 
-	var workspaceID, environmentID *uuid.UUID
+	var workspaceID *uuid.UUID
 	if claims != nil && s.organizations != nil {
 		if body.WorkspaceID != nil {
 			_, role, err := s.organizations.WorkspaceBelongsToUser(r.Context(), *body.WorkspaceID, claims.UserID)
@@ -1673,24 +1635,10 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			workspaceID = body.WorkspaceID
-			if body.EnvironmentID != nil {
-				ok, err := s.organizations.EnvironmentBelongsToWorkspace(r.Context(), *body.EnvironmentID, *body.WorkspaceID)
-				if err != nil || !ok {
-					writeError(w, http.StatusBadRequest, "environment does not belong to workspace")
-					return
-				}
-				environmentID = body.EnvironmentID
-			} else {
-				envs, err := s.organizations.ListEnvironments(r.Context(), *body.WorkspaceID)
-				if err == nil && len(envs) > 0 {
-					environmentID = &envs[0].ID
-				}
-			}
 		} else {
-			ws, env, err := s.organizations.ResolveDefaultScope(r.Context(), claims.UserID)
+			ws, err := s.organizations.ResolveDefaultWorkspace(r.Context(), claims.UserID)
 			if err == nil {
 				workspaceID = &ws
-				environmentID = &env
 			}
 		}
 	}
@@ -1705,7 +1653,6 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		CustomResponseCode: body.CustomResponseCode,
 		CustomResponseBody: body.CustomResponseBody,
 		WorkspaceID:        workspaceID,
-		EnvironmentID:      environmentID,
 		CreatedByUserID:    userID,
 	})
 	if err != nil {
@@ -1741,16 +1688,7 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		var environmentID *uuid.UUID
-		if envParam := r.URL.Query().Get("environment_id"); envParam != "" {
-			parsed, perr := uuid.Parse(envParam)
-			if perr != nil {
-				writeError(w, http.StatusBadRequest, "invalid environment_id")
-				return
-			}
-			environmentID = &parsed
-		}
-		list, err = s.endpoints.ListByWorkspaceAndEnvironment(r.Context(), workspaceID, environmentID)
+		list, err = s.endpoints.ListByWorkspace(r.Context(), workspaceID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 			return
@@ -1853,22 +1791,10 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		RetryBackoffMultiplier *float64   `json:"retry_backoff_multiplier"`
 		StrictOrdering         *bool      `json:"strict_ordering"`
 		DeliveryReceiverUserID *uuid.UUID `json:"delivery_receiver_user_id"`
-		EnvironmentID          *uuid.UUID `json:"environment_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
-	}
-	if body.EnvironmentID != nil {
-		if ep.WorkspaceID == nil || s.organizations == nil {
-			writeError(w, http.StatusBadRequest, "endpoint has no workspace to move within")
-			return
-		}
-		ok, err := s.organizations.EnvironmentBelongsToWorkspace(r.Context(), *body.EnvironmentID, *ep.WorkspaceID)
-		if err != nil || !ok {
-			writeError(w, http.StatusBadRequest, "environment does not belong to this endpoint's workspace")
-			return
-		}
 	}
 	updated, err := s.endpoints.Update(r.Context(), id, endpoint.UpdateInput{
 		Name:                   body.Name,
@@ -1889,7 +1815,6 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		RetryBackoffMultiplier: body.RetryBackoffMultiplier,
 		StrictOrdering:         body.StrictOrdering,
 		DeliveryReceiverUserID: body.DeliveryReceiverUserID,
-		EnvironmentID:          body.EnvironmentID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update endpoint")

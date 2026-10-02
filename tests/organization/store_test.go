@@ -2,6 +2,7 @@ package organization_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,14 +10,14 @@ import (
 	"github.com/wireshed/wireshed/tests/testutil"
 )
 
-func TestProvisionPersonalCreatesOrgWorkspaceEnvironment(t *testing.T) {
+func TestProvisionPersonalCreatesOrgWorkspace(t *testing.T) {
 	pool := testutil.Open(t)
 	testutil.Reset(t, pool)
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
 	userID := testutil.SeedUser(t, pool)
-	org, ws, env, err := store.ProvisionPersonal(ctx, userID, "alice@example.com")
+	org, ws, err := store.ProvisionPersonal(ctx, userID, "alice@example.com")
 	if err != nil {
 		t.Fatalf("provision personal: %v", err)
 	}
@@ -25,9 +26,6 @@ func TestProvisionPersonalCreatesOrgWorkspaceEnvironment(t *testing.T) {
 	}
 	if ws.Name != "Default" || ws.OrganizationID != org.ID {
 		t.Fatalf("unexpected workspace: %+v", ws)
-	}
-	if env.Name != "Development" || env.WorkspaceID != ws.ID {
-		t.Fatalf("unexpected environment: %+v", env)
 	}
 
 	role, err := store.RoleForUser(ctx, org.ID, userID)
@@ -45,6 +43,14 @@ func TestProvisionPersonalCreatesOrgWorkspaceEnvironment(t *testing.T) {
 	if len(orgs) != 1 || orgs[0].ID != org.ID {
 		t.Fatalf("unexpected orgs: %+v", orgs)
 	}
+
+	all, err := store.ListAll(ctx)
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if len(all) != 1 || all[0].ID != org.ID {
+		t.Fatalf("unexpected list all: %+v", all)
+	}
 }
 
 func TestWorkspaceCRUD(t *testing.T) {
@@ -53,7 +59,7 @@ func TestWorkspaceCRUD(t *testing.T) {
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
-	orgID, firstWorkspaceID, _ := testutil.SeedWorkspace(t, pool)
+	orgID, firstWorkspaceID := testutil.SeedWorkspace(t, pool)
 
 	ws, err := store.CreateWorkspace(ctx, orgID, "Staging")
 	if err != nil {
@@ -61,14 +67,6 @@ func TestWorkspaceCRUD(t *testing.T) {
 	}
 	if ws.Name != "Staging" {
 		t.Fatalf("unexpected workspace name: %s", ws.Name)
-	}
-
-	envs, err := store.ListEnvironments(ctx, ws.ID)
-	if err != nil {
-		t.Fatalf("list environments: %v", err)
-	}
-	if len(envs) != 1 || envs[0].Name != "Development" {
-		t.Fatalf("expected a default Development environment, got %+v", envs)
 	}
 
 	if _, err := store.CreateWorkspace(ctx, orgID, "Staging"); err != organization.ErrDuplicateName {
@@ -106,7 +104,7 @@ func TestWorkspaceDeleteRefusesWhenEndpointsExist(t *testing.T) {
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
-	orgID, _, _ := testutil.SeedWorkspace(t, pool)
+	orgID, _ := testutil.SeedWorkspace(t, pool)
 	ws, err := store.CreateWorkspace(ctx, orgID, "HasEndpoints")
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
@@ -122,79 +120,27 @@ func TestWorkspaceDeleteRefusesWhenEndpointsExist(t *testing.T) {
 	}
 }
 
-func TestEnvironmentCRUD(t *testing.T) {
-	pool := testutil.Open(t)
-	testutil.Reset(t, pool)
-	ctx := context.Background()
-	store := organization.NewStore(pool)
-
-	_, ws1, _ := testutil.SeedWorkspace(t, pool)
-	orgID2, ws2, _ := testutil.SeedWorkspace(t, pool)
-	_ = orgID2
-
-	env, err := store.CreateEnvironment(ctx, ws1, "Staging")
-	if err != nil {
-		t.Fatalf("create environment: %v", err)
-	}
-	if env.Name != "Staging" {
-		t.Fatalf("unexpected env name: %s", env.Name)
-	}
-
-	// Same name in a different workspace must be allowed.
-	if _, err := store.CreateEnvironment(ctx, ws2, "Staging"); err != nil {
-		t.Fatalf("expected same env name allowed in a different workspace: %v", err)
-	}
-
-	if _, err := store.CreateEnvironment(ctx, ws1, "Staging"); err != organization.ErrDuplicateName {
-		t.Fatalf("want ErrDuplicateName within the same workspace, got %v", err)
-	}
-
-	gotWorkspace, err := store.WorkspaceIDForEnvironment(ctx, env.ID)
-	if err != nil || gotWorkspace != ws1 {
-		t.Fatalf("workspace id for environment: %v %v", gotWorkspace, err)
-	}
-
-	belongs, err := store.EnvironmentBelongsToWorkspace(ctx, env.ID, ws1)
-	if err != nil || !belongs {
-		t.Fatalf("expected environment to belong to workspace: %v %v", belongs, err)
-	}
-
-	envs, _ := store.ListEnvironments(ctx, ws1)
-	var devEnvID uuid.UUID
-	for _, e := range envs {
-		if e.Name == "Development" {
-			devEnvID = e.ID
-		}
-	}
-	if err := store.DeleteEnvironment(ctx, devEnvID); err != nil {
-		t.Fatalf("delete Development env: %v", err)
-	}
-	if err := store.DeleteEnvironment(ctx, env.ID); err == nil {
-		t.Fatal("expected error deleting the workspace's last environment")
-	}
-}
-
-func TestResolveDefaultScope(t *testing.T) {
+func TestResolveDefaultWorkspace(t *testing.T) {
 	pool := testutil.Open(t)
 	testutil.Reset(t, pool)
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
 	userID := testutil.SeedUser(t, pool)
-	if _, _, err := store.ResolveDefaultScope(ctx, userID); err != organization.ErrNoDefaultScope {
+	if _, err := store.ResolveDefaultWorkspace(ctx, userID); err != organization.ErrNoDefaultScope {
 		t.Fatalf("want ErrNoDefaultScope for user with no org, got %v", err)
 	}
 
-	_, ws, env, err := store.ProvisionPersonal(ctx, userID, "bob@example.com")
+	_, ws, err := store.ProvisionPersonal(ctx, userID, "bob@example.com")
 	if err != nil {
 		t.Fatalf("provision: %v", err)
 	}
-	gotWs, gotEnv, err := store.ResolveDefaultScope(ctx, userID)
+	gotWs, err := store.ResolveDefaultWorkspace(ctx, userID)
 	if err != nil {
-		t.Fatalf("resolve default scope: %v", err)
+		t.Fatalf("resolve default workspace: %v", err)
 	}
-	if gotWs != ws.ID || gotEnv != env.ID {
-		t.Fatalf("expected default scope %s/%s, got %s/%s", ws.ID, env.ID, gotWs, gotEnv)
+	if gotWs != ws.ID {
+		t.Fatalf("expected default workspace %s, got %s", ws.ID, gotWs)
 	}
 }
 
@@ -204,7 +150,7 @@ func TestAPITokenLifecycle(t *testing.T) {
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
-	_, ws, _ := testutil.SeedWorkspace(t, pool)
+	_, ws := testutil.SeedWorkspace(t, pool)
 	actorID := testutil.SeedUser(t, pool)
 
 	tok, raw, err := store.CreateAPIToken(ctx, ws, actorID, "ci-token", []string{organization.ScopeEventsRead}, nil)
@@ -248,7 +194,7 @@ func TestAPITokenInvalidScopeRejected(t *testing.T) {
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
-	_, ws, _ := testutil.SeedWorkspace(t, pool)
+	_, ws := testutil.SeedWorkspace(t, pool)
 	if _, _, err := store.CreateAPIToken(ctx, ws, testutil.SeedUser(t, pool), "bad", []string{"not:a:scope"}, nil); err == nil {
 		t.Fatal("expected invalid scope to be rejected")
 	}
@@ -260,7 +206,7 @@ func TestAuditLogWriteAndList(t *testing.T) {
 	ctx := context.Background()
 	store := organization.NewStore(pool)
 
-	orgID, ws, _ := testutil.SeedWorkspace(t, pool)
+	orgID, ws := testutil.SeedWorkspace(t, pool)
 	actorID := testutil.SeedUser(t, pool)
 	resourceID := uuid.New()
 
@@ -303,7 +249,7 @@ func TestOrganizationLifecycle(t *testing.T) {
 	store := organization.NewStore(pool)
 
 	ownerID := testutil.SeedUser(t, pool)
-	org, _, _, err := store.ProvisionPersonal(ctx, ownerID, "owner@example.com")
+	org, _, err := store.ProvisionPersonal(ctx, ownerID, "owner@example.com")
 	if err != nil {
 		t.Fatalf("provision: %v", err)
 	}
@@ -328,6 +274,45 @@ func TestOrganizationLifecycle(t *testing.T) {
 	}
 }
 
+func TestSetMemberRoleGuards(t *testing.T) {
+	pool := testutil.Open(t)
+	testutil.Reset(t, pool)
+	ctx := context.Background()
+	store := organization.NewStore(pool)
+
+	ownerID := testutil.SeedUser(t, pool)
+	adminID := testutil.SeedUser(t, pool)
+	devID := testutil.SeedUser(t, pool)
+	org, _, err := store.ProvisionPersonal(ctx, ownerID, "roles@example.com")
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1,$2,$3),($1,$4,$5)`,
+		org.ID, adminID, organization.RoleAdmin, devID, organization.RoleDeveloper); err != nil {
+		t.Fatalf("seed members: %v", err)
+	}
+
+	if err := store.SetMemberRole(ctx, org.ID, adminID, adminID, organization.RoleViewer); err == nil {
+		t.Fatal("expected self role change to fail")
+	} else if !errors.Is(err, organization.ErrCannotChangeOwnRole) {
+		t.Fatalf("expected ErrCannotChangeOwnRole, got %v", err)
+	}
+
+	if err := store.SetMemberRole(ctx, org.ID, adminID, ownerID, organization.RoleAdmin); err == nil {
+		t.Fatal("expected owner role change to fail")
+	} else if !errors.Is(err, organization.ErrCannotChangeOwner) {
+		t.Fatalf("expected ErrCannotChangeOwner, got %v", err)
+	}
+
+	if err := store.SetMemberRole(ctx, org.ID, adminID, devID, organization.RoleViewer); err != nil {
+		t.Fatalf("expected admin to change developer role: %v", err)
+	}
+	role, err := store.RoleForUser(ctx, org.ID, devID)
+	if err != nil || role != organization.RoleViewer {
+		t.Fatalf("expected viewer, got %s (%v)", role, err)
+	}
+}
+
 func TestTransferOwnership(t *testing.T) {
 	pool := testutil.Open(t)
 	testutil.Reset(t, pool)
@@ -336,7 +321,7 @@ func TestTransferOwnership(t *testing.T) {
 
 	ownerID := testutil.SeedUser(t, pool)
 	newOwnerID := testutil.SeedUser(t, pool)
-	org, _, _, err := store.ProvisionPersonal(ctx, ownerID, "owner2@example.com")
+	org, _, err := store.ProvisionPersonal(ctx, ownerID, "owner2@example.com")
 	if err != nil {
 		t.Fatalf("provision: %v", err)
 	}
@@ -370,25 +355,42 @@ func TestInvitationLifecycle(t *testing.T) {
 	store := organization.NewStore(pool)
 
 	ownerID := testutil.SeedUser(t, pool)
-	org, _, _, err := store.ProvisionPersonal(ctx, ownerID, "invite@example.com")
+	org, _, err := store.ProvisionPersonal(ctx, ownerID, "invite@example.com")
 	if err != nil {
 		t.Fatalf("provision: %v", err)
 	}
 
-	if _, _, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleOwner); err == nil {
+	if _, _, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleOwner, "a@example.com"); err == nil {
 		t.Fatal("expected invitation with owner role to be rejected")
 	}
+	if _, _, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleDeveloper, ""); err == nil {
+		t.Fatal("expected empty invite email to be rejected")
+	}
+	if _, _, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleDeveloper, "not-an-email"); err == nil {
+		t.Fatal("expected invalid invite email to be rejected")
+	}
 
-	invite, token, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleDeveloper)
+	const inviteEmail = "Dev.Invitee@Example.COM"
+	invite, token, err := store.CreateInvitation(ctx, org.ID, ownerID, organization.RoleDeveloper, inviteEmail)
 	if err != nil {
 		t.Fatalf("create invitation: %v", err)
 	}
 	if invite.Role != organization.RoleDeveloper {
 		t.Fatalf("unexpected invite role: %s", invite.Role)
 	}
+	if invite.Email != "dev.invitee@example.com" {
+		t.Fatalf("expected normalized invite email, got %q", invite.Email)
+	}
 
-	newUserID := testutil.SeedUser(t, pool)
-	orgID, err := store.AcceptInvitation(ctx, token, newUserID)
+	wrongUserID := testutil.SeedUserWithEmail(t, pool, "wrong@example.com")
+	if _, err := store.AcceptInvitation(ctx, token, wrongUserID, "wrong@example.com"); err == nil {
+		t.Fatal("expected email mismatch to reject accept")
+	} else if !errors.Is(err, organization.ErrInviteEmailMismatch) {
+		t.Fatalf("expected ErrInviteEmailMismatch, got %v", err)
+	}
+
+	newUserID := testutil.SeedUserWithEmail(t, pool, "dev.invitee@example.com")
+	orgID, err := store.AcceptInvitation(ctx, token, newUserID, "Dev.Invitee@Example.COM")
 	if err != nil {
 		t.Fatalf("accept invitation: %v", err)
 	}
@@ -400,11 +402,11 @@ func TestInvitationLifecycle(t *testing.T) {
 		t.Fatalf("expected developer role, got %s (%v)", role, err)
 	}
 
-	if _, err := store.AcceptInvitation(ctx, token, testutil.SeedUser(t, pool)); err == nil {
+	if _, err := store.AcceptInvitation(ctx, token, testutil.SeedUser(t, pool), "dev.invitee@example.com"); err == nil {
 		t.Fatal("expected accepting an already-accepted invitation to fail")
 	}
 
-	if _, err := store.AcceptInvitation(ctx, "not-a-real-token", testutil.SeedUser(t, pool)); err == nil {
+	if _, err := store.AcceptInvitation(ctx, "not-a-real-token", testutil.SeedUser(t, pool), "x@example.com"); err == nil {
 		t.Fatal("expected garbage token to fail")
 	}
 }

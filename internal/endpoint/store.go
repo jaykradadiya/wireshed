@@ -36,7 +36,7 @@ const endpointColumns = `id, user_id, device_id, name, slug, secret_key, forward
 	       custom_response_code, custom_response_body, is_active, is_paused, maintenance_reason,
 	       max_body_bytes, rate_limit_per_minute, response_mode, retention_hours, retry_max_attempts,
 	       retry_window_hours, retry_initial_delay_seconds, retry_backoff_multiplier, strict_ordering,
-	       delivery_receiver_user_id, workspace_id, environment_id, created_by_user_id, created_at`
+	       delivery_receiver_user_id, workspace_id, created_by_user_id, created_at`
 
 type Endpoint struct {
 	ID                     uuid.UUID         `json:"id"`
@@ -49,7 +49,6 @@ type Endpoint struct {
 	Visibility             string            `json:"visibility"`
 	CustomResponseCode     int               `json:"custom_response_code"`
 	CustomResponseBody     string            `json:"custom_response_body"`
-	CustomResponseHeaders  map[string]string `json:"custom_response_headers,omitempty"`
 	IsActive               bool              `json:"is_active"`
 	IsPaused               bool              `json:"is_paused"`
 	MaintenanceReason      string            `json:"maintenance_reason,omitempty"`
@@ -64,7 +63,6 @@ type Endpoint struct {
 	StrictOrdering         bool              `json:"strict_ordering"`
 	DeliveryReceiverUserID *uuid.UUID        `json:"delivery_receiver_user_id,omitempty"`
 	WorkspaceID            *uuid.UUID        `json:"workspace_id,omitempty"`
-	EnvironmentID          *uuid.UUID        `json:"environment_id,omitempty"`
 	CreatedByUserID        *uuid.UUID        `json:"created_by_user_id,omitempty"`
 	CreatedAt              time.Time         `json:"created_at"`
 }
@@ -85,7 +83,6 @@ type CreateInput struct {
 	CustomResponseCode int
 	CustomResponseBody string
 	WorkspaceID        *uuid.UUID
-	EnvironmentID      *uuid.UUID
 	CreatedByUserID    *uuid.UUID
 }
 
@@ -108,7 +105,6 @@ type UpdateInput struct {
 	RetryBackoffMultiplier *float64
 	StrictOrdering         *bool
 	DeliveryReceiverUserID *uuid.UUID
-	EnvironmentID          *uuid.UUID
 }
 
 type Store struct {
@@ -164,7 +160,6 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Endpoint, error) {
 		RetryBackoffMultiplier: 2,
 		DeliveryReceiverUserID: in.UserID,
 		WorkspaceID:            in.WorkspaceID,
-		EnvironmentID:          in.EnvironmentID,
 		CreatedByUserID:        in.CreatedByUserID,
 	}
 
@@ -173,12 +168,12 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Endpoint, error) {
 			INSERT INTO webhook_endpoints (
 				id, user_id, device_id, name, slug, secret_key, forward_to,
 				visibility, custom_response_code, custom_response_body, is_active, delivery_receiver_user_id,
-				workspace_id, environment_id, created_by_user_id
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+				workspace_id, created_by_user_id
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 			RETURNING created_at
 		`, ep.ID, ep.UserID, nullIfEmpty(ep.DeviceID), ep.Name, ep.Slug, ep.SecretKey, ep.ForwardTo,
 			ep.Visibility, ep.CustomResponseCode, ep.CustomResponseBody, ep.IsActive, ep.DeliveryReceiverUserID,
-			ep.WorkspaceID, ep.EnvironmentID, ep.CreatedByUserID).Scan(&ep.CreatedAt)
+			ep.WorkspaceID, ep.CreatedByUserID).Scan(&ep.CreatedAt)
 		if err == nil {
 			return ep, nil
 		}
@@ -268,29 +263,15 @@ func (s *Store) ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]E
 	return scanEndpoints(rows)
 }
 
-func (s *Store) ListByWorkspaceAndEnvironment(ctx context.Context, workspaceID uuid.UUID, environmentID *uuid.UUID) ([]Endpoint, error) {
-	if environmentID == nil {
-		return s.ListByWorkspace(ctx, workspaceID)
-	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT `+endpointColumns+`
-		FROM webhook_endpoints
-		WHERE workspace_id = $1 AND environment_id = $2
-		ORDER BY created_at DESC
-	`, workspaceID, *environmentID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list endpoints by workspace and environment: %w", err)
-	}
-	defer rows.Close()
-	return scanEndpoints(rows)
-}
-
-func (s *Store) ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID) (int64, error) {
+func (s *Store) ClaimDeviceEndpoints(ctx context.Context, deviceID string, userID uuid.UUID, workspaceID *uuid.UUID) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE webhook_endpoints
-		SET user_id = $2
+		SET user_id = $2,
+		    workspace_id = COALESCE($3, workspace_id),
+		    created_by_user_id = COALESCE(created_by_user_id, $2),
+		    delivery_receiver_user_id = COALESCE(delivery_receiver_user_id, $2)
 		WHERE device_id = $1 AND user_id IS NULL
-	`, deviceID, userID)
+	`, deviceID, userID, workspaceID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to claim device endpoints: %w", err)
 	}
@@ -308,7 +289,7 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Endpoint, error) {
 		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
 		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
 		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
@@ -336,7 +317,7 @@ func (s *Store) GetBySlug(ctx context.Context, slug string) (Endpoint, error) {
 		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
 		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
 		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
@@ -431,9 +412,6 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Endpo
 	if in.DeliveryReceiverUserID != nil {
 		ep.DeliveryReceiverUserID = in.DeliveryReceiverUserID
 	}
-	if in.EnvironmentID != nil {
-		ep.EnvironmentID = in.EnvironmentID
-	}
 	_, err = s.pool.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET name = $2, forward_to = $3, is_active = $4, visibility = $5,
@@ -441,13 +419,12 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Endpo
 		    maintenance_reason = $9, max_body_bytes = $10, rate_limit_per_minute = $11,
 		    response_mode = $12, retention_hours = $13, retry_max_attempts = $14,
 		    retry_window_hours = $15, retry_initial_delay_seconds = $16,
-		    retry_backoff_multiplier = $17, strict_ordering = $18, delivery_receiver_user_id = $19,
-		    environment_id = $20
+		    retry_backoff_multiplier = $17, strict_ordering = $18, delivery_receiver_user_id = $19
 		WHERE id = $1
 	`, ep.ID, ep.Name, ep.ForwardTo, ep.IsActive, ep.Visibility, ep.CustomResponseCode, ep.CustomResponseBody,
 		ep.IsPaused, nullIfEmpty(ep.MaintenanceReason), ep.MaxBodyBytes, ep.RateLimitPerMinute, ep.ResponseMode,
 		ep.RetentionHours, ep.RetryMaxAttempts, ep.RetryWindowHours, ep.RetryInitialDelaySecs,
-		ep.RetryBackoffMultiplier, ep.StrictOrdering, ep.DeliveryReceiverUserID, ep.EnvironmentID)
+		ep.RetryBackoffMultiplier, ep.StrictOrdering, ep.DeliveryReceiverUserID)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to update endpoint: %w", err)
 	}
@@ -472,6 +449,7 @@ func (s *Store) PermitsIP(ctx context.Context, endpointID uuid.UUID, ip string) 
 	if err != nil {
 		return false, nil
 	}
+	addr = addr.Unmap()
 	rows, err := s.pool.Query(ctx, `SELECT cidr::text, action FROM endpoint_ip_rules WHERE endpoint_id = $1`, endpointID)
 	if err != nil {
 		return false, fmt.Errorf("failed to list endpoint ip rules: %w", err)
@@ -577,7 +555,7 @@ func scanEndpoints(rows pgx.Rows) ([]Endpoint, error) {
 			&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
 			&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
 			&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-			&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.EnvironmentID, &ep.CreatedByUserID, &ep.CreatedAt,
+			&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan endpoint: %w", err)
 		}

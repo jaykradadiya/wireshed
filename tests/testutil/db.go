@@ -43,7 +43,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 		TRUNCATE
 			event_attempts, webhook_events, webhook_endpoints,
 			audit_log, workspace_api_tokens, organization_invitations, organization_members,
-			environments, workspaces, organizations,
+			workspaces, organizations,
 			users, system_configs
 		RESTART IDENTITY CASCADE
 	`)
@@ -52,10 +52,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-// SeedWorkspace creates an organization, a workspace, and a Development
-// environment directly via SQL, returning their IDs. Useful for tests that
-// need a workspace fixture without going through the signup/provisioning flow.
-func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID, environmentID uuid.UUID) {
+func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	if err := pool.QueryRow(ctx,
@@ -70,13 +67,7 @@ func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID, enviro
 	).Scan(&workspaceID); err != nil {
 		t.Fatalf("failed to seed workspace: %v", err)
 	}
-	if err := pool.QueryRow(ctx,
-		`INSERT INTO environments (workspace_id, name) VALUES ($1, 'Development') RETURNING id`,
-		workspaceID,
-	).Scan(&environmentID); err != nil {
-		t.Fatalf("failed to seed environment: %v", err)
-	}
-	return orgID, workspaceID, environmentID
+	return orgID, workspaceID
 }
 
 // SeedUser inserts a minimal user row directly via SQL, returning its id.
@@ -84,9 +75,13 @@ func SeedWorkspace(t *testing.T, pool *pgxpool.Pool) (orgID, workspaceID, enviro
 // references to users without going through the full signup flow.
 func SeedUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
+	return SeedUserWithEmail(t, pool, "user-"+uuid.NewString()+"@example.com")
+}
+
+func SeedUserWithEmail(t *testing.T, pool *pgxpool.Pool, email string) uuid.UUID {
+	t.Helper()
 	ctx := context.Background()
 	var userID uuid.UUID
-	email := "user-" + uuid.NewString() + "@example.com"
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO users (email, password_hash, role, is_active) VALUES ($1, 'x', 'user', true)
 		RETURNING id

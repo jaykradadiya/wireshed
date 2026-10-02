@@ -11,7 +11,19 @@ export function CopyButton({ value, label = 'Copy' }: Props) {
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(value)
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value)
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea')
+        ta.value = value
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.focus()
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1200)
     } catch {

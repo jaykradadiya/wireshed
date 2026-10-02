@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useEffect } from 'react'
+import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -136,6 +136,35 @@ export function EndpointSwitcher({
     }
   }, [open])
 
+  function renderRow(ep: Endpoint, extra?: ReactNode) {
+    const isSelected = ep.id === activeId
+    return (
+      <DropdownMenuItem
+        key={ep.id}
+        onClick={() => {
+          onSelect(ep.id)
+          setOpen(false)
+        }}
+        className="group flex cursor-pointer items-center justify-between gap-2 overflow-hidden px-2 py-1.5 text-xs font-mono"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          {isSelected ? (
+            <CheckIcon className="size-3.5 text-emerald-600 shrink-0" />
+          ) : (
+            <div className="size-3.5 shrink-0" />
+          )}
+          <span className="font-medium text-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
+            {ep.name}
+          </span>
+          <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1">
+            /h/{ep.slug}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">{extra}</div>
+      </DropdownMenuItem>
+    )
+  }
+
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -216,45 +245,23 @@ export function EndpointSwitcher({
                 <span>My Webhooks</span>
                 <span className="font-mono text-[9px]">{filteredMy.length}</span>
               </DropdownMenuLabel>
-              {filteredMy.map((ep) => {
-                const isSelected = ep.id === activeId
-                return (
-                  <DropdownMenuItem
-                    key={ep.id}
-                    onClick={() => {
-                      onSelect(ep.id)
-                      setOpen(false)
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-2 overflow-hidden px-2 py-1.5 text-xs font-mono"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                      {isSelected ? (
-                        <CheckIcon className="size-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <div className="size-3.5 shrink-0" />
-                      )}
-                      <span className="font-medium text-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
-                        {ep.name}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1">
-                        /h/{ep.slug}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {ep.visibility === 'private' ? (
-                        <Badge variant="destructive" className="h-4 px-1 text-[9px] uppercase font-mono">
-                          Private
-                        </Badge>
-                      ) : null}
-                      {ep.forward_to ? (
-                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono text-emerald-600">
-                          Fwd
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </DropdownMenuItem>
-                )
-              })}
+              {filteredMy.map((ep) =>
+                renderRow(
+                  ep,
+                  <>
+                    {ep.visibility === 'private' ? (
+                      <Badge variant="destructive" className="h-4 px-1 text-[9px] uppercase font-mono">
+                        Private
+                      </Badge>
+                    ) : null}
+                    {ep.forward_to ? (
+                      <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono text-emerald-600">
+                        Fwd
+                      </Badge>
+                    ) : null}
+                  </>,
+                ),
+              )}
             </DropdownMenuGroup>
           ) : null}
 
@@ -268,53 +275,31 @@ export function EndpointSwitcher({
                 </span>
                 <span className="font-mono text-[9px]">{filteredShared.length}</span>
               </DropdownMenuLabel>
-              {filteredShared.map((ep) => {
-                const isSelected = ep.id === activeId
-                return (
-                  <DropdownMenuItem
-                    key={ep.id}
-                    onClick={() => {
-                      onSelect(ep.id)
-                      setOpen(false)
-                    }}
-                    className="group flex cursor-pointer items-center justify-between gap-2 overflow-hidden px-2 py-1.5 text-xs font-mono"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                      {isSelected ? (
-                        <CheckIcon className="size-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <div className="size-3.5 shrink-0" />
-                      )}
-                      <span className="font-medium text-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
-                        {ep.name}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1">
-                        /h/{ep.slug}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono text-muted-foreground">
-                        View Only
-                      </Badge>
-                      {onRemoveShared ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onRemoveShared(ep.id)
-                          }}
-                          className="size-4 p-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
-                          title="Remove from switcher"
-                        >
-                          <XIcon className="size-3" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  </DropdownMenuItem>
-                )
-              })}
+              {filteredShared.map((ep) =>
+                renderRow(
+                  ep,
+                  <>
+                    <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono text-muted-foreground">
+                      View Only
+                    </Badge>
+                    {onRemoveShared ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onRemoveShared(ep.id)
+                        }}
+                        className="size-4 p-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                        title="Remove from switcher"
+                      >
+                        <XIcon className="size-3" />
+                      </Button>
+                    ) : null}
+                  </>,
+                ),
+              )}
             </DropdownMenuGroup>
           ) : null}
 

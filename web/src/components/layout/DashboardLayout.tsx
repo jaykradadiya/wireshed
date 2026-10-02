@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Endpoint, User } from '../../types'
-import { isImpersonating, clearAuthToken } from '../../lib/auth'
+import { isImpersonating, exitImpersonation } from '../../lib/auth'
 import { TopBar } from './TopBar'
 
 type Props = {
@@ -9,7 +9,9 @@ type Props = {
   activeEndpoint: Endpoint | null
   user: User | null
   canAccessAdmin: boolean
+  canManageOrg: boolean
   isMutable: boolean
+  publicUrl?: string | null
   onSelectEndpoint: (id: string) => void
   onEdit: () => void
   onNew: () => void
@@ -19,6 +21,7 @@ type Props = {
   onSettings: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
+  onOpenOrgSettings: () => void
   children: ReactNode
 }
 
@@ -28,7 +31,9 @@ export function DashboardLayout({
   activeEndpoint,
   user,
   canAccessAdmin,
+  canManageOrg,
   isMutable,
+  publicUrl = null,
   onSelectEndpoint,
   onEdit,
   onNew,
@@ -38,6 +43,7 @@ export function DashboardLayout({
   onSettings,
   onOpenAuth,
   onOpenAdmin,
+  onOpenOrgSettings,
   children,
 }: Props) {
   const impersonating = isImpersonating()
@@ -50,7 +56,7 @@ export function DashboardLayout({
           <button
             type="button"
             onClick={() => {
-              clearAuthToken()
+              exitImpersonation()
               window.location.reload()
             }}
             className="font-medium underline hover:text-amber-500"
@@ -65,7 +71,9 @@ export function DashboardLayout({
         activeEndpoint={activeEndpoint}
         user={user}
         canAccessAdmin={canAccessAdmin}
+        canManageOrg={canManageOrg}
         isMutable={isMutable}
+        publicUrl={publicUrl}
         onSelect={onSelectEndpoint}
         onEdit={onEdit}
         onNew={onNew}
@@ -75,6 +83,7 @@ export function DashboardLayout({
         onSettings={onSettings}
         onOpenAuth={onOpenAuth}
         onOpenAdmin={onOpenAdmin}
+        onOpenOrgSettings={onOpenOrgSettings}
       />
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
     </div>

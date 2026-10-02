@@ -22,9 +22,9 @@
 | Method | Path | Auth Scope | Purpose |
 | --- | --- | --- | --- |
 | POST | `/v1/endpoints` | Device ID or Bearer JWT | Create endpoint (`public` or `private`, custom status) |
-| GET | `/v1/endpoints` | Device ID, Bearer, or Admin | List caller's endpoints (or all if admin) |
+| GET | `/v1/endpoints` | Device ID, Bearer, or Admin | List caller's endpoints; optional `?workspace_id=` |
 | POST | `/v1/endpoints/claim` | Bearer JWT + `X-Device-ID` | Associate anonymous device endpoints to user account |
-| PATCH | `/v1/endpoints/{id}` | Owner, Capability, or Admin | Update name / forward_to / visibility / status |
+| PATCH | `/v1/endpoints/{id}` | Owner, Capability, or Admin | Update name / forward_to / visibility / pause / limits / retries / `strict_ordering` (omit key = unchanged) |
 | DELETE | `/v1/endpoints/{id}` | Owner, Capability, or Admin | Delete endpoint + cascading events |
 | GET | `/v1/endpoints/{slug}/events`| Owner, Capability, or Admin | List events (403 if private and unauthorized) |
 | POST | `/v1/endpoints/{slug}/test` | Owner, Capability, or Admin | Inject synthetic test webhook |
@@ -33,7 +33,7 @@
 | POST | `/v1/events/{id}/replay` | Owner, Capability, or Admin | Re-dispatch stored payload to bridge |
 | GET | `/v1/bridge` | query `token` (+ JWT if private) | WebSocket bridge |
 
-### Super Admin Governance & Observability
+### Super Admin Governance & Observability (advanced)
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
@@ -43,6 +43,43 @@
 | GET | `/v1/admin/config` | `super_admin` \| `X-Admin-Key` | View dynamic retention hours and DB size limit |
 | PATCH | `/v1/admin/config` | `super_admin` \| `X-Admin-Key` | Update retention hours or max DB size threshold |
 | GET | `/v1/admin/endpoints` | `super_admin` \| `X-Admin-Key` | Inspect all anonymous and user endpoints |
+| GET | `/v1/admin/organizations` | `super_admin` \| `X-Admin-Key` | List all organizations |
+
+### Organizations and workspaces (advanced)
+
+Roles: `owner` \| `admin` \| `developer` \| `viewer`. Super admin bypasses membership checks. Auth for shared endpoints is **workspace membership**.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/v1/organizations` | Bearer JWT | List orgs the caller belongs to |
+| GET | `/v1/organizations/{id}` | Org member or super admin | Get org |
+| GET | `/v1/organizations/{id}/members` | Owner/Admin | List members |
+| PATCH | `/v1/organizations/{id}/members/{userID}` | Owner/Admin | Set member role (`{"role","reason?"}`) |
+| POST | `/v1/organizations/{id}/invitations` | Owner/Admin | Create invite (`{"role","email"}`) → `{invitation, token}` (dashboard shows `/#/invite/<token>`; accept must match `email`) |
+| POST | `/v1/invitations/accept` | Bearer JWT | Accept invite (`{"token"}`); JWT email must match invite → `{organization_id}` |
+| POST | `/v1/organizations/{id}/workspaces` | Owner/Admin | Create workspace |
+| GET | `/v1/organizations/{id}/workspaces` | Org member | List workspaces |
+| PATCH | `/v1/workspaces/{id}` | Owner/Admin | Update name / `retention_hours` / `clear_retention` |
+| DELETE | `/v1/workspaces/{id}` | Owner/Admin | Delete workspace (fails if endpoints exist) |
+| GET | `/v1/organizations/{id}/audit-log` | Owner/Admin | Paginated audit (`entries,total,limit,offset`; filters via query) |
+| POST | `/v1/organizations/{id}/disable` | Owner | Soft-disable org (`{"reason?"}`) |
+| POST | `/v1/organizations/{id}/restore` | Owner | Restore org |
+| POST | `/v1/organizations/{id}/transfer-ownership` | Owner | Transfer (`{"new_owner_user_id","reason?"}`) |
+
+### Endpoint controls, dead letters, replay jobs
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/v1/endpoints/{id}/ip-rules` | Owner / Admin | `{rules:[{id,cidr,action}]}` |
+| PUT | `/v1/endpoints/{id}/ip-rules` | Owner / Admin | Replace-all rules body `{rules:[{cidr,action}]}` |
+| GET | `/v1/endpoints/{slug}/dead-letters` | Owner / capability / Admin | List dead-lettered events |
+| POST | `/v1/endpoints/{slug}/dead-letters/discard` | Owner / Admin | Discard (`{"event_ids"?}` or all) |
+| POST | `/v1/endpoints/{slug}/dead-letters/requeue` | Owner / Admin | Requeue into delivery |
+| POST | `/v1/endpoints/{slug}/replays` | Owner / Admin | Create bulk replay job; filter via query (`status`, `method`, `from`, `to`, …) → `{job}` |
+| GET | `/v1/endpoints/{slug}/replays` | Owner / Admin | List jobs `{jobs}` |
+| GET | `/v1/replays/{id}` | Owner / Admin | Single job `{job}` |
+
+Forwarding statuses: `RECEIVED`, `FORWARDING`, `FORWARDED`, `FAILED`, `QUEUED`, `RETRY_SCHEDULED`, `DEAD_LETTERED`. See [system-design.md](./system-design.md).
 
 ## WebSocket frames
 

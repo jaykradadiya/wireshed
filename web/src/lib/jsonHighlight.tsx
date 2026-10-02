@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 
-export function highlightJson(value: unknown, indent = 0): ReactNode[] {
+export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNode[] {
   const pad = '  '.repeat(indent)
   const nodes: ReactNode[] = []
 
   if (value === null) {
     nodes.push(
-      <span key={`${indent}-null`} className="text-orange-700">
+      <span key={`${prefix}-null`} className="text-orange-700">
         null
       </span>,
     )
@@ -15,7 +15,7 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
 
   if (typeof value === 'boolean') {
     nodes.push(
-      <span key={`${indent}-bool`} className="text-orange-700">
+      <span key={`${prefix}-bool`} className="text-orange-700">
         {String(value)}
       </span>,
     )
@@ -24,7 +24,7 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
 
   if (typeof value === 'number') {
     nodes.push(
-      <span key={`${indent}-num`} className="text-blue-700">
+      <span key={`${prefix}-num`} className="text-blue-700">
         {String(value)}
       </span>,
     )
@@ -33,7 +33,7 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
 
   if (typeof value === 'string') {
     nodes.push(
-      <span key={`${indent}-str`} className="text-emerald-700">
+      <span key={`${prefix}-str`} className="text-emerald-700">
         {JSON.stringify(value)}
       </span>,
     )
@@ -42,21 +42,21 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
 
   if (Array.isArray(value)) {
     if (value.length === 0) {
-      nodes.push(<span key={`${indent}-arr`}>[]</span>)
+      nodes.push(<span key={`${prefix}-arr`}>[]</span>)
       return nodes
     }
-    nodes.push(<span key={`${indent}-ao`}>{'[\n'}</span>)
+    nodes.push(<span key={`${prefix}-ao`}>{'[\n'}</span>)
     value.forEach((entry, i) => {
       nodes.push(
-        <span key={`${indent}-ai-${i}`}>
+        <span key={`${prefix}-ai-${i}`}>
           {pad}{'  '}
-          {highlightJson(entry, indent + 1)}
+          {highlightJson(entry, indent + 1, `${prefix}-${i}`)}
           {i < value.length - 1 ? ',\n' : '\n'}
         </span>,
       )
     })
     nodes.push(
-      <span key={`${indent}-ac`}>
+      <span key={`${prefix}-ac`}>
         {pad}
         {']'}
       </span>,
@@ -67,23 +67,23 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
     if (entries.length === 0) {
-      nodes.push(<span key={`${indent}-obj`}>{'{}'}</span>)
+      nodes.push(<span key={`${prefix}-obj`}>{'{}'}</span>)
       return nodes
     }
-    nodes.push(<span key={`${indent}-oo`}>{'{\n'}</span>)
+    nodes.push(<span key={`${prefix}-oo`}>{'{\n'}</span>)
     entries.forEach(([key, val], i) => {
       nodes.push(
-        <span key={`${indent}-ok-${key}`}>
+        <span key={`${prefix}-ok-${key}-${i}`}>
           {pad}{'  '}
           <span className="text-sky-800">{JSON.stringify(key)}</span>
           {': '}
-          {highlightJson(val, indent + 1)}
+          {highlightJson(val, indent + 1, `${prefix}-${key}-${i}`)}
           {i < entries.length - 1 ? ',\n' : '\n'}
         </span>,
       )
     })
     nodes.push(
-      <span key={`${indent}-oc`}>
+      <span key={`${prefix}-oc`}>
         {pad}
         {'}'}
       </span>,
@@ -91,7 +91,7 @@ export function highlightJson(value: unknown, indent = 0): ReactNode[] {
     return nodes
   }
 
-  nodes.push(<span key={`${indent}-unk`}>{String(value)}</span>)
+  nodes.push(<span key={`${prefix}-unk`}>{String(value)}</span>)
   return nodes
 }
 

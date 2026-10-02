@@ -39,6 +39,8 @@ export interface Endpoint {
   retry_backoff_multiplier?: number
   strict_ordering?: boolean
   delivery_receiver_user_id?: string | null
+  workspace_id?: string | null
+  created_by_user_id?: string | null
   created_at: string
   public_url?: string
 }
@@ -139,3 +141,88 @@ export interface UpdatedFrame {
 }
 
 export type BridgeFrame = DispatchFrame | UpdatedFrame | { type: string }
+
+export type OrgRole = 'owner' | 'admin' | 'developer' | 'viewer'
+
+export interface Organization {
+  id: string
+  name: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface Workspace {
+  id: string
+  organization_id: string
+  name: string
+  retention_hours?: number | null
+  created_at: string
+}
+
+
+export interface OrgMember {
+  organization_id: string
+  user_id: string
+  email: string
+  role: OrgRole
+  created_at: string
+}
+
+export interface Invitation {
+  id: string
+  organization_id: string
+  email: string
+  role: OrgRole
+  expires_at: string
+  created_at: string
+}
+
+export type WorkspaceTokenScope = 'endpoints:read' | 'endpoints:write' | 'events:read' | 'events:write'
+
+export interface WorkspaceApiToken {
+  id: string
+  workspace_id: string
+  name: string
+  scopes: WorkspaceTokenScope[]
+  endpoint_ids: string[]
+  created_by_user_id?: string | null
+  last_used_at?: string | null
+  revoked_at?: string | null
+  created_at: string
+}
+
+export interface AuditEntry {
+  id: string
+  organization_id?: string | null
+  workspace_id?: string | null
+  actor_user_id?: string | null
+  actor_email?: string | null
+  action: string
+  resource_type: string
+  resource_id?: string | null
+  reason?: string | null
+  metadata?: Record<string, unknown>
+  created_at: string
+}
+
+export type ReplayJobStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
+
+export interface ReplayJob {
+  id: string
+  endpoint_id: string
+  requested_by_user_id?: string | null
+  status: ReplayJobStatus
+  total_events: number
+  dispatched_count: number
+  failed_count: number
+  last_error?: string | null
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+}
+
+export interface IPRule {
+  id: string
+  cidr: string
+  action: 'allow' | 'block'
+}

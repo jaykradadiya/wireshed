@@ -249,7 +249,7 @@ func TestEndpointScopingAndClaiming(t *testing.T) {
 		t.Fatalf("expected 2 endpoints for user and device, got %d", len(byUserAndDevice))
 	}
 
-	claimed, err := store.ClaimDeviceEndpoints(ctx, deviceID, user.ID)
+	claimed, err := store.ClaimDeviceEndpoints(ctx, deviceID, user.ID, nil)
 	if err != nil {
 		t.Fatalf("failed to claim endpoints: %v", err)
 	}

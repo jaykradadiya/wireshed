@@ -1,4 +1,5 @@
 const AUTH_TOKEN_KEY = 'wireshed_auth_token'
+const PREV_AUTH_TOKEN_KEY = 'wireshed_pre_impersonation_token'
 const DEVICE_ID_KEY = 'wireshed_device_id'
 const IMPERSONATED_KEY = 'wireshed_is_impersonating'
 const ENDPOINT_TOKENS_KEY = 'wireshed_endpoint_tokens'
@@ -7,18 +8,37 @@ export function getAuthToken(): string | null {
   return localStorage.getItem(AUTH_TOKEN_KEY)
 }
 
-export function setAuthToken(token: string, isImpersonating = false): void {
-  localStorage.setItem(AUTH_TOKEN_KEY, token)
-  if (isImpersonating) {
+export function setAuthToken(token: string, impersonating = false): void {
+  if (impersonating) {
+    const current = localStorage.getItem(AUTH_TOKEN_KEY)
+    if (current && localStorage.getItem(IMPERSONATED_KEY) !== 'true') {
+      localStorage.setItem(PREV_AUTH_TOKEN_KEY, current)
+    }
+    localStorage.setItem(AUTH_TOKEN_KEY, token)
     localStorage.setItem(IMPERSONATED_KEY, 'true')
-  } else {
-    localStorage.removeItem(IMPERSONATED_KEY)
+    return
   }
+  localStorage.setItem(AUTH_TOKEN_KEY, token)
+  localStorage.removeItem(IMPERSONATED_KEY)
+  localStorage.removeItem(PREV_AUTH_TOKEN_KEY)
 }
 
 export function clearAuthToken(): void {
   localStorage.removeItem(AUTH_TOKEN_KEY)
   localStorage.removeItem(IMPERSONATED_KEY)
+  localStorage.removeItem(PREV_AUTH_TOKEN_KEY)
+}
+
+export function exitImpersonation(): boolean {
+  const prev = localStorage.getItem(PREV_AUTH_TOKEN_KEY)
+  localStorage.removeItem(IMPERSONATED_KEY)
+  localStorage.removeItem(PREV_AUTH_TOKEN_KEY)
+  if (prev) {
+    localStorage.setItem(AUTH_TOKEN_KEY, prev)
+    return true
+  }
+  localStorage.removeItem(AUTH_TOKEN_KEY)
+  return false
 }
 
 export function isImpersonating(): boolean {
@@ -46,8 +66,9 @@ export function saveEndpointToken(slug: string, token: string): void {
   const tokens = getStoredTokens()
   tokens[slug] = token
   localStorage.setItem(ENDPOINT_TOKENS_KEY, JSON.stringify(tokens))
+  localStorage.setItem('wireshed_bridge_token:' + slug, token)
 }
 
 export function getEndpointToken(slug: string): string | undefined {
-  return getStoredTokens()[slug]
+  return getStoredTokens()[slug] || localStorage.getItem('wireshed_bridge_token:' + slug) || undefined
 }

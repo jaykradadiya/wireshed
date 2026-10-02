@@ -36,10 +36,11 @@ export function useEvents(slug: string | null) {
 
   useEffect(() => {
     if (!data) return
-    offsetRef.current = data.length
-    setHasMore(data.length >= EVENT_PAGE_SIZE)
-    setExtra([])
-  }, [data])
+    if (extra.length === 0) {
+      offsetRef.current = data.length
+      setHasMore(data.length >= EVENT_PAGE_SIZE)
+    }
+  }, [data, extra.length])
 
   const events = (() => {
     const base = data ?? []
@@ -155,7 +156,7 @@ export function useEvents(slug: string | null) {
   }
 }
 
-export function useEventDetail(id: string | null) {
+export function useEventDetail(id: string | null, slug?: string | null) {
   const [detail, setDetail] = useState<EventDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -163,11 +164,12 @@ export function useEventDetail(id: string | null) {
   useEffect(() => {
     if (!id) {
       setDetail(null)
+      setError(null)
       return
     }
     let cancelled = false
     setLoading(true)
-    void getEvent(id)
+    void getEvent(id, slug ?? undefined)
       .then((d) => {
         if (!cancelled) {
           setDetail(d)
@@ -183,7 +185,7 @@ export function useEventDetail(id: string | null) {
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, slug])
 
   return {
     detail,
@@ -191,7 +193,7 @@ export function useEventDetail(id: string | null) {
     loading,
     reload: async () => {
       if (!id) return
-      const d = await getEvent(id)
+      const d = await getEvent(id, slug ?? undefined)
       setDetail(d)
     },
   }

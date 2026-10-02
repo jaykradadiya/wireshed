@@ -2,8 +2,10 @@ import { ShieldAlertIcon, UserIcon } from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '../ui/CopyButton'
 import { Separator } from '@/components/ui/separator'
 import { EndpointSwitcher } from './EndpointSwitcher'
+import { ScopeSwitcher } from './ScopeSwitcher'
 
 type Props = {
   endpoints: readonly Endpoint[]
@@ -11,7 +13,9 @@ type Props = {
   activeEndpoint: Endpoint | null
   user: User | null
   canAccessAdmin: boolean
+  canManageOrg: boolean
   isMutable: boolean
+  publicUrl?: string | null
   onSelect: (id: string) => void
   onEdit: () => void
   onNew: () => void
@@ -21,6 +25,7 @@ type Props = {
   onSettings: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
+  onOpenOrgSettings: () => void
 }
 
 export function TopBar({
@@ -29,7 +34,9 @@ export function TopBar({
   activeEndpoint,
   user,
   canAccessAdmin,
+  canManageOrg,
   isMutable,
+  publicUrl = null,
   onSelect,
   onEdit,
   onNew,
@@ -39,12 +46,16 @@ export function TopBar({
   onSettings,
   onOpenAuth,
   onOpenAdmin,
+  onOpenOrgSettings,
 }: Props) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
       <div className="shrink-0 text-sm font-semibold tracking-tight text-foreground">WireShed</div>
       <Separator orientation="vertical" className="h-5" />
       <div className="flex min-w-0 flex-1 items-center gap-2">
+        {user ? (
+          <ScopeSwitcher canManageOrg={canManageOrg} onOpenOrgSettings={onOpenOrgSettings} />
+        ) : null}
         <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
           Switch
         </span>
@@ -57,6 +68,12 @@ export function TopBar({
           onQuickOpenSlug={onQuickOpenSlug}
           onRemoveShared={onRemoveShared}
         />
+        {activeEndpoint && publicUrl ? (
+          <div className="hidden min-w-0 max-w-[280px] items-center gap-1.5 lg:flex">
+            <code className="truncate font-mono text-[11px] text-emerald-700">{publicUrl}</code>
+            <CopyButton value={publicUrl} />
+          </div>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <Button type="button" variant="outline" size="sm" onClick={onEdit} disabled={!activeId || !isMutable}>

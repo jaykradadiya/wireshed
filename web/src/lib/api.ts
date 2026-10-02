@@ -1,4 +1,20 @@
-import type { Endpoint, EventDetail, SystemMetrics, User, WebhookEvent } from '../types'
+import type {
+  AuditEntry,
+  Endpoint,
+  EventDetail,
+  IPRule,
+  Invitation,
+  OrgMember,
+  OrgRole,
+  Organization,
+  ReplayJob,
+  SystemMetrics,
+  User,
+  WebhookEvent,
+  Workspace,
+  WorkspaceApiToken,
+  WorkspaceTokenScope,
+} from '../types'
 import { apiURL } from './apiBase'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken } from './auth'
 
@@ -39,7 +55,7 @@ async function request<T>(path: string, init?: RequestInit, slug?: string): Prom
   }
   const res = await fetch(apiURL(path), { ...init, headers })
   if (!res.ok) {
-    if (res.status === 401 && path !== '/v1/auth/login' && path !== '/v1/auth/signup') {
+    if (res.status === 401 && path.startsWith('/v1/auth/me')) {
       const token = getAuthToken()
       if (token) {
         clearAuthToken()
@@ -58,7 +74,14 @@ async function request<T>(path: string, init?: RequestInit, slug?: string): Prom
     }
     throw new Error(text || res.statusText)
   }
-  return res.json() as Promise<T>
+  if (res.status === 204) {
+    return undefined as T
+  }
+  const text = await res.text()
+  if (!text) {
+    return undefined as T
+  }
+  return JSON.parse(text) as T
 }
 
 export async function login(email: string, password: string): Promise<{ user: User; token: string }> {
@@ -110,8 +133,15 @@ export async function getAdminEndpoints(): Promise<{ endpoints: Endpoint[] }> {
   return request('/v1/admin/endpoints')
 }
 
-export async function listEndpoints(): Promise<Endpoint[]> {
-  const data = await request<{ endpoints: Endpoint[] }>('/v1/endpoints')
+export async function getAdminOrganizations(): Promise<{ organizations: Organization[] }> {
+  return request('/v1/admin/organizations')
+}
+
+export async function listEndpoints(scope?: { workspaceId?: string }): Promise<Endpoint[]> {
+  const params = new URLSearchParams()
+  if (scope?.workspaceId) params.set('workspace_id', scope.workspaceId)
+  const qs = params.toString()
+  const data = await request<{ endpoints: Endpoint[] }>(`/v1/endpoints${qs ? `?${qs}` : ''}`)
   return data.endpoints
 }
 
@@ -122,6 +152,7 @@ export async function createEndpoint(input: {
   visibility?: 'public' | 'private'
   custom_response_code?: number
   custom_response_body?: string
+  workspace_id?: string
 }): Promise<{ endpoint: Endpoint; public_url: string }> {
   return request('/v1/endpoints', {
     method: 'POST',
@@ -159,16 +190,7 @@ export async function patchEndpoint(
 }
 
 export async function deleteEndpoint(id: string): Promise<void> {
-  const headers = new Headers()
-  headers.set('X-Admin-Key', getAdminKey())
-  const token = getAuthToken()
-  if (token) headers.set('Authorization', `Bearer ${token}`)
-  headers.set('X-Device-ID', getDeviceID())
-  const res = await fetch(apiURL(`/v1/endpoints/${id}`), { method: 'DELETE', headers })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || res.statusText)
-  }
+  return request<void>(`/v1/endpoints/${id}`, { method: 'DELETE' })
 }
 
 export const EVENT_PAGE_SIZE = 50
@@ -195,22 +217,229 @@ export async function replayEvent(id: string, slug?: string): Promise<{ event_id
 }
 
 export async function deleteEvent(id: string, slug?: string): Promise<void> {
-  const headers = new Headers()
-  headers.set('X-Admin-Key', getAdminKey())
-  const token = getAuthToken()
-  if (token) headers.set('Authorization', `Bearer ${token}`)
-  headers.set('X-Device-ID', getDeviceID())
-  if (slug) {
-    const epToken = getEndpointToken(slug)
-    if (epToken) headers.set('X-Endpoint-Token', epToken)
-  }
-  const res = await fetch(apiURL(`/v1/events/${id}`), { method: 'DELETE', headers })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || res.statusText)
-  }
+  return request<void>(`/v1/events/${id}`, { method: 'DELETE' }, slug)
 }
 
 export async function sendTest(slug: string): Promise<{ event_id: string; status: string }> {
   return request(`/v1/endpoints/${encodeURIComponent(slug)}/test`, { method: 'POST' }, slug)
+}
+
+export async function getIPRules(endpointId: string): Promise<IPRule[]> {
+  const data = await request<{ rules: IPRule[] }>(`/v1/endpoints/${endpointId}/ip-rules`)
+  return data.rules
+}
+
+export async function replaceIPRules(
+  endpointId: string,
+  rules: { cidr: string; action: 'allow' | 'block' }[],
+): Promise<IPRule[]> {
+  const data = await request<{ rules: IPRule[] }>(`/v1/endpoints/${endpointId}/ip-rules`, {
+    method: 'PUT',
+    body: JSON.stringify({ rules }),
+  })
+  return data.rules
+}
+
+// --- Organizations ---
+
+export async function listOrganizations(): Promise<Organization[]> {
+  const data = await request<{ organizations: Organization[] }>('/v1/organizations')
+  return data.organizations
+}
+
+export async function getOrganization(orgId: string): Promise<Organization> {
+  const data = await request<{ organization: Organization }>(`/v1/organizations/${orgId}`)
+  return data.organization
+}
+
+export async function disableOrganization(orgId: string, reason?: string): Promise<void> {
+  return request<void>(`/v1/organizations/${orgId}/disable`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export async function restoreOrganization(orgId: string, reason?: string): Promise<void> {
+  return request<void>(`/v1/organizations/${orgId}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export async function transferOwnership(orgId: string, newOwnerUserId: string, reason?: string): Promise<void> {
+  return request<void>(`/v1/organizations/${orgId}/transfer-ownership`, {
+    method: 'POST',
+    body: JSON.stringify({ new_owner_user_id: newOwnerUserId, reason }),
+  })
+}
+
+export async function listOrganizationMembers(orgId: string): Promise<OrgMember[]> {
+  const data = await request<{ members: OrgMember[] }>(`/v1/organizations/${orgId}/members`)
+  return data.members
+}
+
+export async function setOrganizationMemberRole(orgId: string, userId: string, role: OrgRole, reason?: string): Promise<void> {
+  return request<void>(`/v1/organizations/${orgId}/members/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role, reason }),
+  })
+}
+
+export async function createInvitation(orgId: string, role: OrgRole, email: string): Promise<{ invitation: Invitation; token: string }> {
+  return request(`/v1/organizations/${orgId}/invitations`, {
+    method: 'POST',
+    body: JSON.stringify({ role, email }),
+  })
+}
+
+export async function acceptInvitation(token: string): Promise<{ organization_id: string }> {
+  return request('/v1/invitations/accept', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  })
+}
+
+export interface AuditLogFilter {
+  workspace_id?: string
+  actor_user_id?: string
+  resource_id?: string
+  resource_type?: string
+  action?: string
+  since?: string
+  until?: string
+  limit?: number
+  offset?: number
+}
+
+export async function listAuditLog(
+  orgId: string,
+  filter?: AuditLogFilter,
+): Promise<{ entries: AuditEntry[]; total: number; limit: number; offset: number }> {
+  const params = new URLSearchParams()
+  if (filter) {
+    for (const [key, value] of Object.entries(filter)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+  }
+  const qs = params.toString()
+  return request(`/v1/organizations/${orgId}/audit-log${qs ? `?${qs}` : ''}`)
+}
+
+// --- Workspaces ---
+
+export async function listWorkspaces(orgId: string): Promise<Workspace[]> {
+  const data = await request<{ workspaces: Workspace[] }>(`/v1/organizations/${orgId}/workspaces`)
+  return data.workspaces
+}
+
+export async function createWorkspace(orgId: string, name: string): Promise<Workspace> {
+  const data = await request<{ workspace: Workspace }>(`/v1/organizations/${orgId}/workspaces`, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  })
+  return data.workspace
+}
+
+export async function updateWorkspace(
+  workspaceId: string,
+  input: { name?: string; retention_hours?: number; clear_retention?: boolean },
+): Promise<Workspace> {
+  const data = await request<{ workspace: Workspace }>(`/v1/workspaces/${workspaceId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+  return data.workspace
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  return request<void>(`/v1/workspaces/${workspaceId}`, { method: 'DELETE' })
+}
+
+// --- Workspace API tokens ---
+
+export async function listWorkspaceTokens(workspaceId: string): Promise<WorkspaceApiToken[]> {
+  const data = await request<{ tokens: WorkspaceApiToken[] }>(`/v1/workspaces/${workspaceId}/tokens`)
+  return data.tokens
+}
+
+export async function createWorkspaceToken(
+  workspaceId: string,
+  input: { name: string; scopes: WorkspaceTokenScope[]; endpoint_ids?: string[] },
+): Promise<{ token: WorkspaceApiToken; secret: string }> {
+  return request(`/v1/workspaces/${workspaceId}/tokens`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export async function revokeWorkspaceToken(tokenId: string): Promise<void> {
+  return request<void>(`/v1/workspace-tokens/${tokenId}`, { method: 'DELETE' })
+}
+
+// --- Dead letters ---
+
+export async function listDeadLetters(
+  slug: string,
+  opts?: { limit?: number; offset?: number },
+): Promise<{ events: WebhookEvent[]; total: number }> {
+  const params = new URLSearchParams()
+  if (opts?.limit != null) params.set('limit', String(opts.limit))
+  if (opts?.offset != null) params.set('offset', String(opts.offset))
+  const qs = params.toString()
+  return request(`/v1/endpoints/${encodeURIComponent(slug)}/dead-letters${qs ? `?${qs}` : ''}`, undefined, slug)
+}
+
+export async function discardDeadLetters(slug: string, eventIds?: string[]): Promise<{ discarded: number }> {
+  return request(
+    `/v1/endpoints/${encodeURIComponent(slug)}/dead-letters/discard`,
+    { method: 'POST', body: JSON.stringify({ event_ids: eventIds ?? [] }) },
+    slug,
+  )
+}
+
+export async function requeueDeadLetters(slug: string, eventIds?: string[]): Promise<{ requeued: number }> {
+  return request(
+    `/v1/endpoints/${encodeURIComponent(slug)}/dead-letters/requeue`,
+    { method: 'POST', body: JSON.stringify({ event_ids: eventIds ?? [] }) },
+    slug,
+  )
+}
+
+// --- Replay jobs ---
+
+export interface ReplayJobFilter {
+  status?: string
+  event_id?: string
+  method?: string
+  payload?: string
+  ip?: string
+  from?: string
+  to?: string
+}
+
+export async function createReplayJob(slug: string, filter?: ReplayJobFilter): Promise<ReplayJob> {
+  const params = new URLSearchParams()
+  if (filter) {
+    for (const [key, value] of Object.entries(filter)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+  }
+  const qs = params.toString()
+  const data = await request<{ job: ReplayJob }>(
+    `/v1/endpoints/${encodeURIComponent(slug)}/replays${qs ? `?${qs}` : ''}`,
+    { method: 'POST' },
+    slug,
+  )
+  return data.job
+}
+
+export async function listReplayJobs(slug: string, limit?: number): Promise<ReplayJob[]> {
+  const qs = limit != null ? `?limit=${limit}` : ''
+  const data = await request<{ jobs: ReplayJob[] }>(`/v1/endpoints/${encodeURIComponent(slug)}/replays${qs}`, undefined, slug)
+  return data.jobs
+}
+
+export async function getReplayJob(jobId: string): Promise<ReplayJob> {
+  const data = await request<{ job: ReplayJob }>(`/v1/replays/${jobId}`)
+  return data.job
 }

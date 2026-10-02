@@ -9,10 +9,12 @@ import {
 } from '../lib/api'
 import type { Endpoint } from '../types'
 
-export function useEndpoints() {
-  const { data, error, isLoading, mutate } = useSWR('endpoints', listEndpoints, {
-    refreshInterval: 5000,
-  })
+export function useEndpoints(scope?: { workspaceId?: string }) {
+  const { data, error, isLoading, mutate } = useSWR(
+    ['endpoints', scope?.workspaceId],
+    () => listEndpoints(scope),
+    { refreshInterval: 5000 },
+  )
 
   async function create(input: {
     name: string
@@ -21,6 +23,7 @@ export function useEndpoints() {
     visibility?: 'public' | 'private'
     custom_response_code?: number
     custom_response_body?: string
+    workspace_id?: string
   }) {
     const result = await createEndpoint(input)
     await mutate()

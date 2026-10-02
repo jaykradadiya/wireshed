@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WebhookIcon } from 'lucide-react'
 import { DeleteEventDialog } from './components/events/DeleteEventDialog'
 import { LiveEventView } from './components/events/LiveEventView'
@@ -7,14 +7,19 @@ import { EndpointControls } from './components/endpoints/EndpointControls'
 import { EndpointPanel } from './components/endpoints/EndpointPanel'
 import { AuthModal } from './components/auth/AuthModal'
 import { AdminModal } from './components/admin/AdminModal'
+import { OrgSettingsModal } from './components/organizations/OrgSettingsModal'
+import { DeadLetterPanel } from './components/endpoints/DeadLetterPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { useBridge } from './hooks/useBridge'
 import { useEndpoints } from './hooks/useEndpoints'
 import { useEventDetail, useEvents } from './hooks/useEvents'
+import { useOrganizations, useOrgMembers } from './hooks/useOrganizations'
 import { buildEventViews } from './lib/eventViews'
 import { replayDisabledReason } from './lib/forwarding'
-import { getEndpointBySlug, getMe } from './lib/api'
+import { useScope } from './lib/ScopeContext'
+import { claimEndpoints, getEndpointBySlug, getMe, acceptInvitation } from './lib/api'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken, saveEndpointToken } from './lib/auth'
+import { parseInviteHash } from './lib/invite'
 import {
   clearPrefs,
   loadBridgeEnabled,
@@ -40,6 +45,7 @@ import type { Endpoint, UpdatedFrame, User } from './types'
 type PanelMode = 'edit' | 'new' | 'settings' | null
 
 export default function App() {
+  const { organizationId, setOrganizationId, workspaceId } = useScope()
   const {
     endpoints,
     create,
@@ -50,7 +56,7 @@ export default function App() {
     error: endpointsError,
     adminKey,
     saveAdminKey,
-  } = useEndpoints()
+  } = useEndpoints(workspaceId ? { workspaceId } : undefined)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [panel, setPanel] = useState<PanelMode>(null)
@@ -67,7 +73,12 @@ export default function App() {
   const [removeEventBusy, setRemoveEventBusy] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
+  const [pendingInvite, setPendingInvite] = useState<string | null>(null)
+  const inviteAttemptRef = useRef<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(false)
+  const [orgSettingsOpen, setOrgSettingsOpen] = useState(false)
+  const [claimNudgeCount, setClaimNudgeCount] = useState<number | null>(null)
+  const [claimBusy, setClaimBusy] = useState(false)
   const [sharedEndpoints, setSharedEndpoints] = useState<Endpoint[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('wireshed_shared_endpoints') || '[]') as Endpoint[]
@@ -80,6 +91,10 @@ export default function App() {
     secret: string
     publicUrl: string
   } | null>(null)
+
+  const { organizations, mutate: mutateOrganizations } = useOrganizations()
+  const orgIdForSettings = organizationId || organizations[0]?.id || null
+  const { members } = useOrgMembers(orgIdForSettings)
 
   function addSharedEndpoint(ep: Endpoint) {
     setSharedEndpoints((prev) => {
@@ -139,8 +154,26 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (!user) {
+      setClaimNudgeCount(null)
+      return
+    }
+    const deviceId = getDeviceID()
+    const claimable = endpoints.filter(
+      (ep) => !ep.user_id && ep.device_id && ep.device_id === deviceId,
+    ).length
+    setClaimNudgeCount(claimable > 0 ? claimable : null)
+  }, [user, endpoints])
+
+  useEffect(() => {
     if (typeof window === 'undefined') return
     const hash = window.location.hash
+    const invite = parseInviteHash(hash)
+    if (invite) {
+      setPendingInvite(invite)
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      return
+    }
     const tokenMatch = hash.match(/token=([a-zA-Z0-9_-]+)/)
     const slugMatch =
       hash.match(/#\/e\/([a-zA-Z0-9_-]+)/) ||
@@ -160,6 +193,37 @@ export default function App() {
         .catch(() => {})
     }
   }, [])
+
+  useEffect(() => {
+    if (!pendingInvite) return
+    if (!user) {
+      setAuthOpen(true)
+      return
+    }
+    const attemptKey = `${user.id}:${pendingInvite}`
+    if (inviteAttemptRef.current === attemptKey) return
+    inviteAttemptRef.current = attemptKey
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await acceptInvitation(pendingInvite)
+        if (cancelled) return
+        setOrganizationId(res.organization_id)
+        setPendingInvite(null)
+        setAuthOpen(false)
+        setActionMessage('Joined organization.')
+        setActionError(null)
+        await mutateOrganizations()
+      } catch (err) {
+        if (cancelled) return
+        setActionError(err instanceof Error ? err.message : 'Failed to accept invitation')
+        setAuthOpen(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [pendingInvite, user, setOrganizationId, mutateOrganizations])
 
   const allAvailableEndpoints = useMemo(() => {
     const map = new Map<string, Endpoint>()
@@ -247,7 +311,11 @@ export default function App() {
   }, [connected, slug, mutate])
 
   const { detail, loading: detailLoading, error: detailError, reload: reloadDetail } =
-    useEventDetail(selectedEventId)
+    useEventDetail(selectedEventId, slug)
+
+  useEffect(() => {
+    setSelectedEventId(null)
+  }, [slug])
 
   useEffect(() => {
     if (events.length === 0) {
@@ -288,6 +356,12 @@ export default function App() {
     return false
   }, [active, user])
 
+  const canManageOrg = useMemo(() => {
+    if (!user || !orgIdForSettings) return false
+    const me = members.find((m) => m.user_id === user.id)
+    return me?.role === 'owner' || me?.role === 'admin' || user.role === 'super_admin'
+  }, [user, orgIdForSettings, members])
+
   function clearAction() {
     setActionMessage(null)
     setActionError(null)
@@ -319,6 +393,7 @@ export default function App() {
       visibility: input.visibility,
       custom_response_code: input.custom_response_code,
       custom_response_body: input.custom_response_body,
+      workspace_id: workspaceId || undefined,
     })
     if (result.endpoint.secret_key) {
       saveToken(result.endpoint.slug, result.endpoint.secret_key)
@@ -348,16 +423,41 @@ export default function App() {
     visibility?: 'public' | 'private'
     custom_response_code?: number
     custom_response_body?: string
+    is_paused?: boolean
+    maintenance_reason?: string
+    max_body_bytes?: number
+    rate_limit_per_minute?: number
+    response_mode?: 'immediate' | 'wait_for_forward'
+    retry_max_attempts?: number
+    retry_window_hours?: number
+    retry_initial_delay_seconds?: number
+    retry_backoff_multiplier?: number
+    strict_ordering?: boolean
   }) {
     if (!active) return
-    await update(active.id, {
+    const patch: Parameters<typeof update>[1] = {
       name: input.name,
       forward_to: input.forward_to,
       is_active: input.is_active,
       visibility: input.visibility,
       custom_response_code: input.custom_response_code,
       custom_response_body: input.custom_response_body,
-    })
+    }
+    if (input.is_paused !== undefined) patch.is_paused = input.is_paused
+    if (input.maintenance_reason !== undefined) patch.maintenance_reason = input.maintenance_reason
+    if (input.max_body_bytes !== undefined) patch.max_body_bytes = input.max_body_bytes
+    if (input.rate_limit_per_minute !== undefined) patch.rate_limit_per_minute = input.rate_limit_per_minute
+    if (input.response_mode !== undefined) patch.response_mode = input.response_mode
+    if (input.retry_max_attempts !== undefined) patch.retry_max_attempts = input.retry_max_attempts
+    if (input.retry_window_hours !== undefined) patch.retry_window_hours = input.retry_window_hours
+    if (input.retry_initial_delay_seconds !== undefined) {
+      patch.retry_initial_delay_seconds = input.retry_initial_delay_seconds
+    }
+    if (input.retry_backoff_multiplier !== undefined) {
+      patch.retry_backoff_multiplier = input.retry_backoff_multiplier
+    }
+    if (input.strict_ordering !== undefined) patch.strict_ordering = input.strict_ordering
+    await update(active.id, patch)
     saveToken(active.slug, input.bridgeToken)
     setBridgeToken(input.bridgeToken)
     setBridgeEpoch((n) => n + 1)
@@ -450,6 +550,20 @@ export default function App() {
     }
   }
 
+  async function handleClaimNudge() {
+    setClaimBusy(true)
+    try {
+      const res = await claimEndpoints()
+      setClaimNudgeCount(null)
+      setActionMessage(`Claimed ${res.claimed} endpoint(s)`)
+      await mutateEndpoints()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Claim failed')
+    } finally {
+      setClaimBusy(false)
+    }
+  }
+
   return (
     <DashboardLayout
       endpoints={allAvailableEndpoints}
@@ -457,7 +571,9 @@ export default function App() {
       activeEndpoint={active}
       user={user}
       canAccessAdmin={user?.role === 'super_admin'}
+      canManageOrg={canManageOrg}
       isMutable={isMutable}
+      publicUrl={active ? publicUrl : null}
       onSelectEndpoint={handleSelectEndpoint}
       onEdit={() => {
         if (!active) return
@@ -473,8 +589,36 @@ export default function App() {
       onSettings={() => setPanel('settings')}
       onOpenAuth={() => setAuthOpen(true)}
       onOpenAdmin={() => setAdminOpen(true)}
+      onOpenOrgSettings={() => setOrgSettingsOpen(true)}
     >
       <div className="flex h-full min-h-0 flex-col">
+        {claimNudgeCount != null && claimNudgeCount > 0 ? (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-xs">
+            <span>
+              Claim {claimNudgeCount} endpoint{claimNudgeCount === 1 ? '' : 's'} from this device?
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="h-7"
+                disabled={claimBusy}
+                onClick={() => void handleClaimNudge()}
+              >
+                {claimBusy ? 'Claiming…' : 'Claim'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7"
+                onClick={() => setClaimNudgeCount(null)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {endpointsError ? (
           <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
             Failed to load endpoints: {endpointsError.message}. Check Settings (admin key) and that
@@ -483,6 +627,7 @@ export default function App() {
         ) : null}
 
         {active ? (
+          <>
           <EndpointControls
             publicUrl={publicUrl}
             forwardTo={active.forward_to}
@@ -511,6 +656,8 @@ export default function App() {
             actionMessage={actionMessage}
             actionError={actionError}
           />
+          {isMutable ? <DeadLetterPanel slug={active.slug} /> : null}
+          </>
         ) : endpointsLoading ? (
           <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-4 py-3">
             <Skeleton className="h-3 w-16" />
@@ -626,6 +773,7 @@ export default function App() {
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         user={user}
+        pendingInvite={Boolean(pendingInvite)}
         onAuthChange={(updated: User | null) => {
           setUser(updated)
           void mutateEndpoints()
@@ -639,6 +787,15 @@ export default function App() {
           onImpersonateSuccess={() => {
             window.location.reload()
           }}
+        />
+      ) : null}
+
+      {orgIdForSettings ? (
+        <OrgSettingsModal
+          open={orgSettingsOpen}
+          orgId={orgIdForSettings}
+          currentUserId={user?.id ?? null}
+          onClose={() => setOrgSettingsOpen(false)}
         />
       ) : null}
     </DashboardLayout>

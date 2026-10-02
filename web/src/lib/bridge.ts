@@ -26,19 +26,7 @@ const SKIP_FORWARD_HEADERS = new Set([
 function resolveForwardURL(forwardTo: string): string {
   try {
     const target = new URL(forwardTo, window.location.origin)
-    const pageHost = window.location.hostname
-    const apiPorts = new Set(['8080', ''])
-    const localHosts = new Set(['localhost', '127.0.0.1', '::1'])
-
-    if (target.host === window.location.host) {
-      return `${target.pathname}${target.search}`
-    }
-
-    if (
-      localHosts.has(pageHost) &&
-      localHosts.has(target.hostname) &&
-      apiPorts.has(target.port || (target.protocol === 'https:' ? '443' : '80'))
-    ) {
+    if (target.origin === window.location.origin) {
       return `${target.pathname}${target.search}`
     }
   } catch {
@@ -134,11 +122,16 @@ export class BridgeClient {
       }
     }
     const url = resolveForwardURL(frame.forward_to)
+    const hasBody =
+      frame.method !== 'GET' &&
+      frame.method !== 'HEAD' &&
+      frame.raw_body !== undefined &&
+      frame.raw_body !== null
     try {
       const res = await fetch(url, {
         method: frame.method || 'POST',
         headers,
-        body: frame.raw_body,
+        body: hasBody ? frame.raw_body : undefined,
         mode: 'cors',
       })
       const body = await res.text()

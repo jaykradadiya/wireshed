@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearAuthToken,
+  exitImpersonation,
   getAuthToken,
   getDeviceID,
   getEndpointToken,
@@ -30,15 +31,29 @@ describe('auth utilities', () => {
     expect(getAuthToken()).toBeNull()
     expect(isImpersonating()).toBe(false)
 
-    setAuthToken('test-token-123', true)
-    expect(getAuthToken()).toBe('test-token-123')
+    setAuthToken('admin-token', false)
+    expect(getAuthToken()).toBe('admin-token')
+
+    setAuthToken('impersonation-token', true)
+    expect(getAuthToken()).toBe('impersonation-token')
     expect(isImpersonating()).toBe(true)
+
+    expect(exitImpersonation()).toBe(true)
+    expect(getAuthToken()).toBe('admin-token')
+    expect(isImpersonating()).toBe(false)
 
     setAuthToken('regular-token', false)
     expect(getAuthToken()).toBe('regular-token')
     expect(isImpersonating()).toBe(false)
 
     clearAuthToken()
+    expect(getAuthToken()).toBeNull()
+    expect(isImpersonating()).toBe(false)
+  })
+
+  it('exits impersonation without prior admin token by clearing session', () => {
+    setAuthToken('only-impersonation', true)
+    expect(exitImpersonation()).toBe(false)
     expect(getAuthToken()).toBeNull()
     expect(isImpersonating()).toBe(false)
   })

@@ -1,13 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  acceptInvitation,
   createEndpoint,
+  createInvitation,
   EVENT_PAGE_SIZE,
   getAdminKey,
+  getAdminOrganizations,
   listEndpoints,
   listEvents,
   replayEvent,
   setAdminKey,
 } from '@/lib/api'
+
+function okJSON(body: unknown) {
+  const text = JSON.stringify(body)
+  return {
+    ok: true,
+    status: 200,
+    text: async () => text,
+  }
+}
 
 describe('api client', () => {
   beforeEach(() => {
@@ -37,12 +49,11 @@ describe('api client', () => {
   })
 
   it('sends admin key and parses endpoint list', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
         endpoints: [{ id: '1', name: 'a', slug: 'a', forward_to: '', is_active: true, created_at: '' }],
       }),
-    })
+    )
     vi.stubGlobal('fetch', fetchMock)
 
     const endpoints = await listEndpoints()
@@ -54,13 +65,12 @@ describe('api client', () => {
   })
 
   it('posts create endpoint body', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
         endpoint: { id: '1', name: 'n', slug: 's', forward_to: '', is_active: true, created_at: '' },
         public_url: 'http://localhost/h/s',
       }),
-    })
+    )
     vi.stubGlobal('fetch', fetchMock)
 
     await createEndpoint({ name: 'n', slug: 's' })
@@ -83,10 +93,7 @@ describe('api client', () => {
   })
 
   it('lists events with limit and offset query params', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ events: [] }),
-    })
+    const fetchMock = vi.fn().mockResolvedValue(okJSON({ events: [] }))
     vi.stubGlobal('fetch', fetchMock)
     await listEvents('demo', { limit: EVENT_PAGE_SIZE, offset: 50 })
     const [path] = fetchMock.mock.calls[0] as [string]
@@ -95,13 +102,56 @@ describe('api client', () => {
 
   it('prefixes requests with VITE_API_BASE_URL', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com')
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ endpoints: [] }),
-    })
+    const fetchMock = vi.fn().mockResolvedValue(okJSON({ endpoints: [] }))
     vi.stubGlobal('fetch', fetchMock)
     await listEndpoints()
     const [path] = fetchMock.mock.calls[0] as [string]
     expect(path).toBe('https://api.example.com/v1/endpoints')
+  })
+
+  it('lists admin organizations', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        organizations: [{ id: 'o1', name: 'Acme', is_active: true, created_at: '' }],
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await getAdminOrganizations()
+    expect(res.organizations).toHaveLength(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/admin/organizations')
+  })
+
+  it('posts create invitation with role and email', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        invitation: {
+          id: 'i1',
+          organization_id: 'org-1',
+          email: 'dev@example.com',
+          role: 'developer',
+          expires_at: '',
+          created_at: '',
+        },
+        token: 'raw-token',
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await createInvitation('org-1', 'developer', 'dev@example.com')
+    expect(res.token).toBe('raw-token')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/organizations/org-1/invitations')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ role: 'developer', email: 'dev@example.com' })
+  })
+
+  it('posts accept invitation with token', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJSON({ organization_id: 'org-9' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await acceptInvitation('abc123token')
+    expect(res.organization_id).toBe('org-9')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/invitations/accept')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ token: 'abc123token' })
   })
 })

@@ -6,25 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
-	ConfigRetentionHours     = "retention_hours"
-	ConfigMaxDBSizeMB        = "max_db_size_mb"
-	ConfigAnonRetentionHours = "anonymous_retention_hours"
+	ConfigRetentionHours = "retention_hours"
+	ConfigMaxDBSizeMB    = "max_db_size_mb"
 )
 
 var ErrConfigNotFound = errors.New("config key not found")
-
-type ConfigItem struct {
-	Key       string          `json:"key"`
-	Value     json.RawMessage `json:"value"`
-	UpdatedAt time.Time       `json:"updated_at"`
-}
 
 type Store struct {
 	pool *pgxpool.Pool

@@ -62,6 +62,31 @@ type Client struct {
 	slug      string
 	forwardTo string
 	send      chan []byte
+	mu        sync.Mutex
+	closed    bool
+}
+
+func (c *Client) sendFrame(payload []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	select {
+	case c.send <- payload:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Client) closeSend() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
+		close(c.send)
+	}
 }
 
 type Hub struct {
@@ -130,17 +155,14 @@ func (h *Hub) DispatchToSlug(slug string, ev DispatchEvent) int {
 		clients = append(clients, c)
 	}
 	h.mu.RUnlock()
-	sent := 0
 	for _, c := range clients {
-		select {
-		case c.send <- payload:
-			sent++
-		default:
-			h.logger.Warn("dropping slow bridge client", "slug", c.slug)
-			h.unregister(c)
+		if c.sendFrame(payload) {
+			return 1
 		}
+		h.logger.Warn("dropping slow bridge client", "slug", c.slug)
+		h.unregister(c)
 	}
-	return sent
+	return 0
 }
 
 func (h *Hub) BroadcastUpdated(slug string, frame UpdatedFrame) {
@@ -157,9 +179,7 @@ func (h *Hub) BroadcastUpdated(slug string, frame UpdatedFrame) {
 	}
 	h.mu.RUnlock()
 	for _, c := range clients {
-		select {
-		case c.send <- payload:
-		default:
+		if !c.sendFrame(payload) {
 			h.unregister(c)
 		}
 	}
@@ -197,6 +217,7 @@ func (h *Hub) CloseAll() {
 	h.clients = make(map[string]map[*Client]struct{})
 	h.mu.Unlock()
 	for _, c := range clients {
+		c.closeSend()
 		_ = c.conn.Close()
 	}
 }
@@ -213,15 +234,13 @@ func (h *Hub) register(c *Client) {
 func (h *Hub) unregister(c *Client) {
 	h.mu.Lock()
 	if set, ok := h.clients[c.slug]; ok {
-		if _, exists := set[c]; exists {
-			delete(set, c)
-			close(c.send)
-		}
+		delete(set, c)
 		if len(set) == 0 {
 			delete(h.clients, c.slug)
 		}
 	}
 	h.mu.Unlock()
+	c.closeSend()
 	_ = c.conn.Close()
 }
 

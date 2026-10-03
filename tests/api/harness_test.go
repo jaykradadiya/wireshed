@@ -13,6 +13,7 @@ import (
 	"github.com/wireshed/wireshed/internal/bridge"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/internal/feedback"
 	"github.com/wireshed/wireshed/internal/metrics"
 	"github.com/wireshed/wireshed/internal/organization"
 	"github.com/wireshed/wireshed/internal/system"
@@ -81,6 +82,7 @@ type testEnv struct {
 	system        *system.Store
 	metrics       *metrics.Collector
 	organizations *organization.Store
+	feedback      *feedback.Store
 	hub           *fakeHub
 }
 
@@ -100,6 +102,7 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 	systemStore := system.NewStore(pool)
 	metricsCollector := metrics.NewCollector(pool, func() int { return 0 })
 	organizationStore := organization.NewStore(pool)
+	feedbackStore := feedback.NewStore(pool)
 
 	srv := api.NewServer(api.Options{
 		Endpoints:     endpoints,
@@ -108,6 +111,7 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 		System:        systemStore,
 		Metrics:       metricsCollector,
 		Organizations: organizationStore,
+		Feedback:      feedbackStore,
 		Hub:           hub,
 		Pinger:        pool,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -124,6 +128,7 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 		system:        systemStore,
 		metrics:       metricsCollector,
 		organizations: organizationStore,
+		feedback:      feedbackStore,
 		hub:           hub,
 	}
 }

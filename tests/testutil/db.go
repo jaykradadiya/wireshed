@@ -44,7 +44,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 			event_attempts, webhook_events, webhook_endpoints,
 			audit_log, workspace_api_tokens, workspace_members, organization_invitations, organization_members,
 			workspaces, organizations,
-			users, system_configs
+			users, system_configs, feedback_submissions
 		RESTART IDENTITY CASCADE
 	`)
 	if err != nil {

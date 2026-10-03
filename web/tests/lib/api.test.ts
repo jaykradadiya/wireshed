@@ -15,6 +15,19 @@ import {
   removeWorkspaceMember,
   setAdminKey,
   setWorkspaceMemberRole,
+  submitFeedback,
+  getAdminFeedback,
+  getAdminFeedbackStats,
+  updateAdminFeedback,
+  deleteAdminFeedback,
+  listDeadLetters,
+  discardDeadLetters,
+  requeueDeadLetters,
+  getIPRules,
+  replaceIPRules,
+  createReplayJob,
+  listReplayJobs,
+  getReplayJob,
 } from '@/lib/api'
 
 function okJSON(body: unknown) {
@@ -258,5 +271,181 @@ describe('api client', () => {
     expect(res.endpoints[0].stats?.total_events).toBe(10)
     expect(res.total_analytics?.total_events).toBe(10)
     expect(res.total_analytics?.retriggered).toBe(2)
+  })
+
+  it('submits feedback payload', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        id: 'fb-1',
+        category: 'bug',
+        title: 'App crash',
+        description: 'Details',
+        severity: 'high',
+        status: 'open',
+        admin_notes: '',
+        metadata: {},
+        created_at: '',
+        updated_at: '',
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const item = await submitFeedback({
+      category: 'bug',
+      title: 'App crash',
+      description: 'Details',
+      severity: 'high',
+      contact_email: 'user@example.com',
+    })
+    expect(item.id).toBe('fb-1')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/feedback')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({
+      category: 'bug',
+      title: 'App crash',
+      description: 'Details',
+      severity: 'high',
+      contact_email: 'user@example.com',
+    })
+  })
+
+  it('gets admin feedback with filters and query parameters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        items: [],
+        total: 0,
+        stats: { total: 0, open: 0, bugs: 0, feature_requests: 0, improvements: 0, general: 0, resolved: 0 },
+        limit: 20,
+        offset: 0,
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await getAdminFeedback({ category: 'bug', status: 'open', search: 'crash', limit: 20, offset: 40 })
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toContain('/v1/admin/feedback?')
+    expect(path).toContain('category=bug')
+    expect(path).toContain('status=open')
+    expect(path).toContain('search=crash')
+    expect(path).toContain('limit=20')
+    expect(path).toContain('offset=40')
+    const headers = new Headers(init.headers)
+    expect(headers.get('X-Admin-Key')).toBe('test-key')
+  })
+
+  it('gets admin feedback stats', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        total: 5,
+        open: 3,
+        bugs: 2,
+        feature_requests: 2,
+        improvements: 1,
+        general: 0,
+        resolved: 2,
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const stats = await getAdminFeedbackStats()
+    expect(stats.total).toBe(5)
+    expect(stats.bugs).toBe(2)
+    const [path] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/admin/feedback/stats')
+  })
+
+  it('updates admin feedback status and notes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        id: 'fb-1',
+        category: 'bug',
+        title: 'App crash',
+        description: 'Details',
+        severity: 'high',
+        status: 'resolved',
+        admin_notes: 'Fixed',
+        metadata: {},
+        created_at: '',
+        updated_at: '',
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await updateAdminFeedback('fb-1', { status: 'resolved', admin_notes: 'Fixed' })
+    expect(res.status).toBe('resolved')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/admin/feedback/fb-1')
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(String(init.body))).toEqual({ status: 'resolved', admin_notes: 'Fixed' })
+  })
+
+  it('deletes admin feedback', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204, text: async () => '' })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await deleteAdminFeedback('fb-1')
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/admin/feedback/fb-1')
+    expect(init.method).toBe('DELETE')
+  })
+
+  it('manages dead letters (list, requeue, discard)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJSON({ events: [{ id: 'dlq-1' }], total: 1 }))
+      .mockResolvedValueOnce(okJSON({ requeued: 1 }))
+      .mockResolvedValueOnce(okJSON({ discarded: 1 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const list = await listDeadLetters('demo-ep', { limit: 10, offset: 0 })
+    expect(list.events).toHaveLength(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/endpoints/demo-ep/dead-letters?limit=10&offset=0')
+
+    const reqRes = await requeueDeadLetters('demo-ep', ['dlq-1'])
+    expect(reqRes.requeued).toBe(1)
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/endpoints/demo-ep/dead-letters/requeue')
+
+    const disRes = await discardDeadLetters('demo-ep', ['dlq-1'])
+    expect(disRes.discarded).toBe(1)
+    expect(fetchMock.mock.calls[2][0]).toBe('/v1/endpoints/demo-ep/dead-letters/discard')
+  })
+
+  it('manages IP rules (list and replace)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJSON({ rules: [{ id: 'r-1', cidr: '10.0.0.0/8', action: 'allow' }] }))
+      .mockResolvedValueOnce(okJSON({ rules: [{ id: 'r-2', cidr: '192.168.0.0/16', action: 'block' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const rules = await getIPRules('ep-1')
+    expect(rules).toHaveLength(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/endpoints/ep-1/ip-rules')
+
+    const updated = await replaceIPRules('ep-1', [{ cidr: '192.168.0.0/16', action: 'block' }])
+    expect(updated).toHaveLength(1)
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/endpoints/ep-1/ip-rules')
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('PUT')
+  })
+
+  it('manages replay jobs (create, list, get)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJSON({ job: { id: 'job-1', status: 'pending', total_events: 5 } }))
+      .mockResolvedValueOnce(okJSON({ jobs: [{ id: 'job-1', status: 'pending' }] }))
+      .mockResolvedValueOnce(okJSON({ job: { id: 'job-1', status: 'completed' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const created = await createReplayJob('demo-ep', { status: 'FAILED' })
+    expect(created.id).toBe('job-1')
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/endpoints/demo-ep/replays?status=FAILED')
+
+    const jobs = await listReplayJobs('demo-ep', 10)
+    expect(jobs).toHaveLength(1)
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/endpoints/demo-ep/replays?limit=10')
+
+    const job = await getReplayJob('job-1')
+    expect(job.status).toBe('completed')
+    expect(fetchMock.mock.calls[2][0]).toBe('/v1/replays/job-1')
   })
 })

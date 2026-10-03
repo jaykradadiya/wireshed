@@ -45,6 +45,7 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
       rate_limit_per_minute?: number
       response_mode?: 'immediate' | 'wait_for_forward'
       retention_hours?: number
+      max_stored_events?: number
       retry_max_attempts?: number
       retry_window_hours?: number
       retry_initial_delay_seconds?: number

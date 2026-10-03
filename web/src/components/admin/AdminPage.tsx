@@ -53,12 +53,17 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
     setRetentionHours,
     maxDBSizeMB,
     setMaxDBSizeMB,
+    maxEventsPerEndpoint,
+    setMaxEventsPerEndpoint,
     loading,
+    pruning,
     error,
     setError,
     saveStatus,
+    pruneResult,
     loadData,
     saveConfig,
+    triggerPrune,
   } = useAdminConsole(true)
 
   const usersByID = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
@@ -383,10 +388,15 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
               <ConfigTab
                 retentionHours={retentionHours}
                 maxDBSizeMB={maxDBSizeMB}
+                maxEventsPerEndpoint={maxEventsPerEndpoint}
                 saveStatus={saveStatus}
+                pruning={pruning}
+                pruneResult={pruneResult}
                 onRetentionChange={setRetentionHours}
                 onMaxDBSizeChange={setMaxDBSizeMB}
+                onMaxEventsChange={setMaxEventsPerEndpoint}
                 onSave={(e) => void handleSaveConfig(e)}
+                onTriggerPrune={() => void triggerPrune()}
                 metrics={metrics}
               />
             )}

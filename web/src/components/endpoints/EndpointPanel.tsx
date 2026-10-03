@@ -68,6 +68,8 @@ type SaveEditInput = {
   max_body_bytes?: number
   rate_limit_per_minute?: number
   response_mode?: 'immediate' | 'wait_for_forward'
+  retention_hours?: number
+  max_stored_events?: number
   retry_max_attempts?: number
   retry_window_hours?: number
   retry_initial_delay_seconds?: number
@@ -133,6 +135,7 @@ export function EndpointPanel({
   const [maintenanceReason, setMaintenanceReason] = useState('')
   const [rateLimit, setRateLimit] = useState('')
   const [maxBodyBytes, setMaxBodyBytes] = useState('')
+  const [maxStoredEvents, setMaxStoredEvents] = useState('')
   const [responseMode, setResponseMode] = useState<'immediate' | 'wait_for_forward'>('immediate')
   const [retryMax, setRetryMax] = useState(String(DEFAULT_RETRY_MAX))
   const [retryWindow, setRetryWindow] = useState(String(DEFAULT_RETRY_WINDOW))
@@ -164,6 +167,7 @@ export function EndpointPanel({
       setMaintenanceReason(endpoint.maintenance_reason || '')
       setRateLimit(endpoint.rate_limit_per_minute != null ? String(endpoint.rate_limit_per_minute) : '')
       setMaxBodyBytes(endpoint.max_body_bytes != null ? String(endpoint.max_body_bytes) : '')
+      setMaxStoredEvents(endpoint.max_stored_events != null ? String(endpoint.max_stored_events) : '')
       setResponseMode(endpoint.response_mode || 'immediate')
       setRetryMax(String(endpoint.retry_max_attempts ?? DEFAULT_RETRY_MAX))
       setRetryWindow(String(endpoint.retry_window_hours ?? DEFAULT_RETRY_WINDOW))
@@ -183,6 +187,7 @@ export function EndpointPanel({
       setMaintenanceReason('')
       setRateLimit('')
       setMaxBodyBytes('')
+      setMaxStoredEvents('')
       setResponseMode('immediate')
       setRetryMax(String(DEFAULT_RETRY_MAX))
       setRetryWindow(String(DEFAULT_RETRY_WINDOW))
@@ -242,6 +247,8 @@ export function EndpointPanel({
         if (Number.isFinite(rate) && rate > 0) payload.rate_limit_per_minute = rate
         const body = parseInt(maxBodyBytes, 10)
         if (Number.isFinite(body) && body > 0) payload.max_body_bytes = body
+        const eventsLimit = parseInt(maxStoredEvents, 10)
+        if (Number.isFinite(eventsLimit) && eventsLimit > 0) payload.max_stored_events = eventsLimit
         await onSaveEdit(payload)
       } else {
         await onCreate({
@@ -701,6 +708,18 @@ export function EndpointPanel({
                           value={maxBodyBytes}
                           onChange={(e) => setMaxBodyBytes(e.target.value)}
                           placeholder="leave empty to keep current"
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="ep-max-events">Max stored events (FIFO limit)</FieldLabel>
+                        <Input
+                          id="ep-max-events"
+                          type="number"
+                          min={10}
+                          className="font-mono"
+                          value={maxStoredEvents}
+                          onChange={(e) => setMaxStoredEvents(e.target.value)}
+                          placeholder="leave empty to use global default (100)"
                         />
                       </Field>
                       <Field>

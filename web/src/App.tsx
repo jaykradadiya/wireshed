@@ -489,6 +489,8 @@ export default function App() {
     max_body_bytes?: number
     rate_limit_per_minute?: number
     response_mode?: 'immediate' | 'wait_for_forward'
+    retention_hours?: number
+    max_stored_events?: number
     retry_max_attempts?: number
     retry_window_hours?: number
     retry_initial_delay_seconds?: number
@@ -509,6 +511,8 @@ export default function App() {
     if (input.max_body_bytes !== undefined) patch.max_body_bytes = input.max_body_bytes
     if (input.rate_limit_per_minute !== undefined) patch.rate_limit_per_minute = input.rate_limit_per_minute
     if (input.response_mode !== undefined) patch.response_mode = input.response_mode
+    if (input.retention_hours !== undefined) patch.retention_hours = input.retention_hours
+    if (input.max_stored_events !== undefined) patch.max_stored_events = input.max_stored_events
     if (input.retry_max_attempts !== undefined) patch.retry_max_attempts = input.retry_max_attempts
     if (input.retry_window_hours !== undefined) patch.retry_window_hours = input.retry_window_hours
     if (input.retry_initial_delay_seconds !== undefined) {

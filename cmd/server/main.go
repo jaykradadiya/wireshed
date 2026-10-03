@@ -61,6 +61,9 @@ func main() {
 	hub := bridge.NewHub(logger, cfg.WebOrigin)
 	metricsCollector := metrics.NewCollector(pool, hub.ConnectionCount)
 
+	evictor := event.NewEvictor(eventStore, logger, 5000)
+	evictor.Start(ctx, 2)
+
 	serverAPI := api.NewServer(api.Options{
 		Endpoints:     endpointStore,
 		Events:        eventStore,
@@ -71,6 +74,7 @@ func main() {
 		Hub:           hub,
 		Pinger:        pool,
 		Logger:        logger,
+		Evictor:       evictor,
 		AdminKey:      cfg.AdminAPIKey,
 		WebOrigin:     cfg.WebOrigin,
 		PublicBase:    cfg.PublicBaseURL,

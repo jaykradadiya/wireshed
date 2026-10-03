@@ -18,6 +18,7 @@ type mockStore struct {
 	maxHoursReceived       int
 	emergencyDeleted       int64
 	emergencyBatchReceived int
+	excessLimitReceived    int
 }
 
 func (m *mockStore) DeleteOlderThan(ctx context.Context, age time.Duration) (int64, error) {
@@ -34,6 +35,11 @@ func (m *mockStore) DeleteExpiredByEffectiveRetention(ctx context.Context, globa
 func (m *mockStore) EmergencyDeleteOldest(ctx context.Context, batchSize int) (int64, error) {
 	m.emergencyBatchReceived = batchSize
 	return m.emergencyDeleted, nil
+}
+
+func (m *mockStore) DeleteExcessEventsByEndpoint(ctx context.Context, defaultLimit int) (int64, error) {
+	m.excessLimitReceived = defaultLimit
+	return 0, nil
 }
 
 type mockConfig struct {
@@ -90,3 +96,19 @@ func TestPrunerEmergencySizePrune(t *testing.T) {
 		t.Fatalf("expected emergency prune batch %d, got %d", retention.EmergencyBatchSize, store.emergencyBatchReceived)
 	}
 }
+
+func TestPrunerDeleteExcessEventsByEndpoint(t *testing.T) {
+	store := &mockStore{}
+	cfg := &mockConfig{values: map[string]int{"retention_hours": 72, "max_events_per_endpoint": 150}}
+	sizer := &mockSizer{size: 10 * 1024 * 1024}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	p := retention.New(store, cfg, sizer, logger)
+	ctx := context.Background()
+	p.PruneNow(ctx)
+
+	if store.excessLimitReceived != 150 {
+		t.Fatalf("expected excess limit 150, got %d", store.excessLimitReceived)
+	}
+}
+

@@ -26,6 +26,7 @@ type SizeChecker interface {
 type EventPruner interface {
 	DeleteOlderThan(ctx context.Context, age time.Duration) (int64, error)
 	DeleteExpiredByEffectiveRetention(ctx context.Context, globalHours, maxHours int) (int64, error)
+	DeleteExcessEventsByEndpoint(ctx context.Context, defaultLimit int) (int64, error)
 	EmergencyDeleteOldest(ctx context.Context, batchSize int) (int64, error)
 }
 
@@ -64,9 +65,11 @@ func (p *Pruner) Run(ctx context.Context) {
 func (p *Pruner) PruneNow(ctx context.Context) {
 	retentionHours := 72
 	maxRetentionHours := DefaultMaxRetentionHours
+	maxEvents := 100
 	if p.configs != nil {
 		retentionHours = p.configs.GetInt(ctx, "retention_hours", 72)
 		maxRetentionHours = p.configs.GetInt(ctx, "max_retention_hours", DefaultMaxRetentionHours)
+		maxEvents = p.configs.GetInt(ctx, "max_events_per_endpoint", 100)
 	}
 
 	n, err := p.store.DeleteExpiredByEffectiveRetention(ctx, retentionHours, maxRetentionHours)
@@ -74,6 +77,13 @@ func (p *Pruner) PruneNow(ctx context.Context) {
 		p.logger.Error("failed to prune events by effective retention", "error", err)
 	} else if n > 0 {
 		p.logger.Info("pruned events by effective retention", "deleted", n, "global_age_hours", retentionHours)
+	}
+
+	deletedExcess, err := p.store.DeleteExcessEventsByEndpoint(ctx, maxEvents)
+	if err != nil {
+		p.logger.Error("failed to prune excess events by endpoint", "error", err)
+	} else if deletedExcess > 0 {
+		p.logger.Info("pruned excess events by endpoint", "deleted", deletedExcess, "max_events", maxEvents)
 	}
 
 	if p.sizer != nil {

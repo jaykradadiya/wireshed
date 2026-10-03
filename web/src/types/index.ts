@@ -33,6 +33,7 @@ export interface Endpoint {
   rate_limit_per_minute?: number | null
   response_mode?: 'immediate' | 'wait_for_forward'
   retention_hours?: number | null
+  max_stored_events?: number | null
   retry_max_attempts?: number
   retry_window_hours?: number
   retry_initial_delay_seconds?: number

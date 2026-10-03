@@ -34,7 +34,7 @@ var ErrNotFound = errors.New("endpoint not found")
 
 const endpointColumns = `id, user_id, device_id, name, slug, secret_key, forward_to, visibility,
 	       custom_response_code, custom_response_body, is_active, is_paused, maintenance_reason,
-	       max_body_bytes, rate_limit_per_minute, response_mode, retention_hours, retry_max_attempts,
+	       max_body_bytes, rate_limit_per_minute, response_mode, retention_hours, max_stored_events, retry_max_attempts,
 	       retry_window_hours, retry_initial_delay_seconds, retry_backoff_multiplier, strict_ordering,
 	       delivery_receiver_user_id, workspace_id, created_by_user_id, created_at`
 
@@ -56,6 +56,7 @@ type Endpoint struct {
 	RateLimitPerMinute     *int              `json:"rate_limit_per_minute,omitempty"`
 	ResponseMode           string            `json:"response_mode"`
 	RetentionHours         *int              `json:"retention_hours,omitempty"`
+	MaxStoredEvents        *int              `json:"max_stored_events,omitempty"`
 	RetryMaxAttempts       int               `json:"retry_max_attempts"`
 	RetryWindowHours       int               `json:"retry_window_hours"`
 	RetryInitialDelaySecs  int               `json:"retry_initial_delay_seconds"`
@@ -99,6 +100,7 @@ type UpdateInput struct {
 	RateLimitPerMinute     *int
 	ResponseMode           *string
 	RetentionHours         *int
+	MaxStoredEvents        *int
 	RetryMaxAttempts       *int
 	RetryWindowHours       *int
 	RetryInitialDelaySecs  *int
@@ -287,7 +289,7 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Endpoint, error) {
 	`, id).Scan(
 		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
 		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
 		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
 		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 	)
@@ -315,7 +317,7 @@ func (s *Store) GetBySlug(ctx context.Context, slug string) (Endpoint, error) {
 	`, slug).Scan(
 		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
 		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
 		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
 		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 	)
@@ -394,6 +396,14 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Endpo
 		}
 		ep.RetentionHours = &hours
 	}
+	if in.MaxStoredEvents != nil {
+		if *in.MaxStoredEvents <= 0 {
+			ep.MaxStoredEvents = nil
+		} else {
+			events := *in.MaxStoredEvents
+			ep.MaxStoredEvents = &events
+		}
+	}
 	if in.RetryMaxAttempts != nil && *in.RetryMaxAttempts >= 1 {
 		ep.RetryMaxAttempts = *in.RetryMaxAttempts
 	}
@@ -417,13 +427,13 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Endpo
 		SET name = $2, forward_to = $3, is_active = $4, visibility = $5,
 		    custom_response_code = $6, custom_response_body = $7, is_paused = $8,
 		    maintenance_reason = $9, max_body_bytes = $10, rate_limit_per_minute = $11,
-		    response_mode = $12, retention_hours = $13, retry_max_attempts = $14,
-		    retry_window_hours = $15, retry_initial_delay_seconds = $16,
-		    retry_backoff_multiplier = $17, strict_ordering = $18, delivery_receiver_user_id = $19
+		    response_mode = $12, retention_hours = $13, max_stored_events = $14, retry_max_attempts = $15,
+		    retry_window_hours = $16, retry_initial_delay_seconds = $17,
+		    retry_backoff_multiplier = $18, strict_ordering = $19, delivery_receiver_user_id = $20
 		WHERE id = $1
 	`, ep.ID, ep.Name, ep.ForwardTo, ep.IsActive, ep.Visibility, ep.CustomResponseCode, ep.CustomResponseBody,
 		ep.IsPaused, nullIfEmpty(ep.MaintenanceReason), ep.MaxBodyBytes, ep.RateLimitPerMinute, ep.ResponseMode,
-		ep.RetentionHours, ep.RetryMaxAttempts, ep.RetryWindowHours, ep.RetryInitialDelaySecs,
+		ep.RetentionHours, ep.MaxStoredEvents, ep.RetryMaxAttempts, ep.RetryWindowHours, ep.RetryInitialDelaySecs,
 		ep.RetryBackoffMultiplier, ep.StrictOrdering, ep.DeliveryReceiverUserID)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to update endpoint: %w", err)
@@ -553,7 +563,7 @@ func scanEndpoints(rows pgx.Rows) ([]Endpoint, error) {
 		if err := rows.Scan(
 			&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
 			&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-			&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.RetryMaxAttempts,
+			&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
 			&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
 			&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
 		); err != nil {

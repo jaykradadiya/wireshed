@@ -1024,6 +1024,96 @@ func (s *Store) EmergencyDeleteOldest(ctx context.Context, batchSize int) (int64
 	return tag.RowsAffected(), nil
 }
 
+func (s *Store) PruneOldestBounded(ctx context.Context, endpointID uuid.UUID, limit, batchCap int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	offset := limit - 1
+	if batchCap <= 0 {
+		batchCap = 25
+	}
+	tag, err := s.pool.Exec(ctx, `
+		WITH to_delete AS (
+			SELECT e.id
+			FROM webhook_events e
+			WHERE e.endpoint_id = $1
+			  AND e.forwarding_status NOT IN ('FORWARDING', 'QUEUED')
+			  AND NOT EXISTS (
+				  SELECT 1 FROM replay_job_events rje
+				  JOIN replay_jobs rj ON rj.id = rje.job_id
+				  WHERE rje.event_id = e.id AND rj.status IN ('PENDING', 'RUNNING')
+			  )
+			ORDER BY e.received_at DESC
+			OFFSET $2
+			LIMIT $3
+		)
+		DELETE FROM webhook_events WHERE id IN (SELECT id FROM to_delete)
+	`, endpointID, offset, batchCap)
+	if err != nil {
+		return 0, fmt.Errorf("failed to prune oldest events: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) PruneEndpointToLimit(ctx context.Context, endpointID uuid.UUID, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	offset := limit
+	tag, err := s.pool.Exec(ctx, `
+		WITH to_delete AS (
+			SELECT e.id
+			FROM webhook_events e
+			WHERE e.endpoint_id = $1
+			  AND e.forwarding_status NOT IN ('FORWARDING', 'QUEUED')
+			  AND NOT EXISTS (
+				  SELECT 1 FROM replay_job_events rje
+				  JOIN replay_jobs rj ON rj.id = rje.job_id
+				  WHERE rje.event_id = e.id AND rj.status IN ('PENDING', 'RUNNING')
+			  )
+			ORDER BY e.received_at DESC
+			OFFSET $2
+		)
+		DELETE FROM webhook_events WHERE id IN (SELECT id FROM to_delete)
+	`, endpointID, offset)
+	if err != nil {
+		return 0, fmt.Errorf("failed to prune endpoint events: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) DeleteExcessEventsByEndpoint(ctx context.Context, defaultLimit int) (int64, error) {
+	if defaultLimit <= 0 {
+		defaultLimit = 100
+	}
+	tag, err := s.pool.Exec(ctx, `
+		WITH ranked AS (
+			SELECT e.id,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY e.endpoint_id
+			           ORDER BY e.received_at DESC
+			       ) as rn,
+			       COALESCE(ep.max_stored_events, $1) as effective_cap
+			FROM webhook_events e
+			JOIN webhook_endpoints ep ON ep.id = e.endpoint_id
+			WHERE e.forwarding_status NOT IN ('FORWARDING', 'QUEUED')
+			  AND NOT EXISTS (
+				  SELECT 1 FROM replay_job_events rje
+				  JOIN replay_jobs rj ON rj.id = rje.job_id
+				  WHERE rje.event_id = e.id AND rj.status IN ('PENDING', 'RUNNING')
+			  )
+		),
+		to_delete AS (
+			SELECT id FROM ranked WHERE rn > effective_cap
+		)
+		DELETE FROM webhook_events WHERE id IN (SELECT id FROM to_delete)
+	`, defaultLimit)
+	if err != nil {
+		return 0, fmt.Errorf("failed to delete excess events by endpoint: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM webhook_events WHERE id = $1`, id)
 	if err != nil {

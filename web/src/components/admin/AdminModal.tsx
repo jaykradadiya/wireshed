@@ -45,12 +45,17 @@ export function AdminModal({ open, onClose, onImpersonateSuccess }: Props) {
     setRetentionHours,
     maxDBSizeMB,
     setMaxDBSizeMB,
+    maxEventsPerEndpoint,
+    setMaxEventsPerEndpoint,
     loading,
+    pruning,
     error,
     setError,
     saveStatus,
+    pruneResult,
     loadData,
     saveConfig,
+    triggerPrune,
   } = useAdminConsole(open)
 
   const usersByID = useMemo(() => new Map(users.map((user) => [user.id, user])), [users])
@@ -137,10 +142,16 @@ export function AdminModal({ open, onClose, onImpersonateSuccess }: Props) {
             <ConfigTab
               retentionHours={retentionHours}
               maxDBSizeMB={maxDBSizeMB}
+              maxEventsPerEndpoint={maxEventsPerEndpoint}
               saveStatus={saveStatus}
+              pruning={pruning}
+              pruneResult={pruneResult}
               onRetentionChange={setRetentionHours}
               onMaxDBSizeChange={setMaxDBSizeMB}
+              onMaxEventsChange={setMaxEventsPerEndpoint}
               onSave={(e) => void handleSaveConfig(e)}
+              onTriggerPrune={() => void triggerPrune()}
+              metrics={metrics}
             />
           </TabsContent>
           <TabsContent value="endpoints">

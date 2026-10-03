@@ -131,6 +131,34 @@ export async function patchAdminConfig(configs: Record<string, any>): Promise<{ 
   })
 }
 
+export interface PruneResult {
+  status: string
+  deleted_excess_events?: number
+  deleted_expired_events?: number
+  duration_ms?: number
+  effective_limit?: number
+  message?: string
+  triggered_at?: string
+}
+
+export async function triggerAdminPrune(options?: { async?: boolean; limit?: number }): Promise<PruneResult> {
+  const params = new URLSearchParams()
+  if (options?.async) params.set('async', 'true')
+  if (options?.limit) params.set('limit', String(options.limit))
+  const qs = params.toString()
+  return request(`/v1/admin/prune${qs ? `?${qs}` : ''}`, {
+    method: 'POST',
+  })
+}
+
+export async function triggerEndpointPrune(
+  endpointId: string,
+): Promise<{ status: string; deleted_events: number; duration_ms: number }> {
+  return request(`/v1/endpoints/${endpointId}/prune`, {
+    method: 'POST',
+  })
+}
+
 export async function getAdminEndpoints(): Promise<{ endpoints: Endpoint[] }> {
   return request('/v1/admin/endpoints')
 }
@@ -177,6 +205,7 @@ export async function patchEndpoint(
     rate_limit_per_minute?: number
     response_mode?: 'immediate' | 'wait_for_forward'
     retention_hours?: number
+    max_stored_events?: number
     retry_max_attempts?: number
     retry_window_hours?: number
     retry_initial_delay_seconds?: number

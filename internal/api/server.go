@@ -86,6 +86,9 @@ type EventStore interface {
 	MarkReplayEventDispatched(ctx context.Context, jobID, eventID uuid.UUID, dispatchErr string) error
 	FinishReplayJob(ctx context.Context, jobID uuid.UUID, status string) error
 	CountPendingReplayJobEvents(ctx context.Context, jobID uuid.UUID) (int, error)
+	PruneOldestBounded(ctx context.Context, endpointID uuid.UUID, limit, batchCap int) (int64, error)
+	PruneEndpointToLimit(ctx context.Context, endpointID uuid.UUID, limit int) (int64, error)
+	DeleteExcessEventsByEndpoint(ctx context.Context, defaultLimit int) (int64, error)
 }
 
 type UserStore interface {
@@ -102,6 +105,7 @@ type UserStore interface {
 type SystemStore interface {
 	List(ctx context.Context) (map[string]any, error)
 	Set(ctx context.Context, key string, value any) error
+	GetInt(ctx context.Context, key string, fallback int) int
 }
 
 type MetricsCollector interface {
@@ -165,6 +169,7 @@ type Server struct {
 	hub           Dispatcher
 	pinger        Pinger
 	logger        *slog.Logger
+	evictor       *event.Evictor
 	adminKey      string
 	webOrigin     string
 	publicBase    string
@@ -184,6 +189,7 @@ type Options struct {
 	Hub           Dispatcher
 	Pinger        Pinger
 	Logger        *slog.Logger
+	Evictor       *event.Evictor
 	AdminKey      string
 	WebOrigin     string
 	PublicBase    string
@@ -201,6 +207,7 @@ func NewServer(opts Options) *Server {
 		hub:           opts.Hub,
 		pinger:        opts.Pinger,
 		logger:        opts.Logger,
+		evictor:       opts.Evictor,
 		adminKey:      opts.AdminKey,
 		webOrigin:     opts.WebOrigin,
 		publicBase:    strings.TrimRight(opts.PublicBase, "/"),
@@ -346,6 +353,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/admin/users/{id}/impersonate", s.adminOnly(s.handleAdminImpersonate))
 	s.mux.HandleFunc("GET /v1/admin/config", s.adminOnly(s.handleAdminGetConfig))
 	s.mux.HandleFunc("PATCH /v1/admin/config", s.adminOnly(s.handleAdminPatchConfig))
+	s.mux.HandleFunc("POST /v1/admin/prune", s.adminOnly(s.handleAdminTriggerPrune))
 	s.mux.HandleFunc("GET /v1/admin/endpoints", s.adminOnly(s.handleAdminEndpoints))
 	s.mux.HandleFunc("GET /v1/admin/organizations", s.adminOnly(s.handleAdminOrganizations))
 
@@ -354,6 +362,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}", s.handleGetEndpointBySlug)
 	s.mux.HandleFunc("PATCH /v1/endpoints/{id}", s.handlePatchEndpoint)
 	s.mux.HandleFunc("DELETE /v1/endpoints/{id}", s.handleDeleteEndpoint)
+	s.mux.HandleFunc("POST /v1/endpoints/{id}/prune", s.handleEndpointPrune)
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events", s.handleListEvents)
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}/events/search", s.handleSearchEvents)
 	s.mux.HandleFunc("GET /v1/endpoints/{id}/ip-rules", s.handleListIPRules)
@@ -1395,6 +1404,98 @@ func (s *Server) handleAdminPatchConfig(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
+func (s *Server) handleAdminTriggerPrune(w http.ResponseWriter, r *http.Request) {
+	isAsync := r.URL.Query().Get("async") == "true"
+	targetLimit := 100
+	if s.system != nil {
+		targetLimit = s.system.GetInt(r.Context(), "max_events_per_endpoint", 100)
+	}
+	if customLimitStr := r.URL.Query().Get("limit"); customLimitStr != "" {
+		if val, err := strconv.Atoi(customLimitStr); err == nil && val > 0 {
+			targetLimit = val
+		}
+	}
+
+	if isAsync {
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			_, _ = s.events.DeleteExcessEventsByEndpoint(bgCtx, targetLimit)
+		}()
+
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":       "triggered",
+			"message":      "Event store pruning initiated in background",
+			"triggered_at": time.Now().UTC(),
+		})
+		return
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	deletedExcess, err := s.events.DeleteExcessEventsByEndpoint(ctx, targetLimit)
+	if err != nil {
+		s.logger.Error("manual admin prune failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "pruning routine failed")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":                "completed",
+		"deleted_excess_events": deletedExcess,
+		"duration_ms":           time.Since(start).Milliseconds(),
+		"effective_limit":       targetLimit,
+		"triggered_at":          start.UTC(),
+	})
+}
+
+func (s *Server) handleEndpointPrune(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid endpoint id")
+		return
+	}
+	ep, err := s.endpoints.GetByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, endpoint.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "endpoint not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to get endpoint")
+		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+
+	limit := 100
+	if ep.MaxStoredEvents != nil && *ep.MaxStoredEvents > 0 {
+		limit = *ep.MaxStoredEvents
+	} else if s.system != nil {
+		limit = s.system.GetInt(r.Context(), "max_events_per_endpoint", 100)
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	deleted, err := s.events.PruneEndpointToLimit(ctx, ep.ID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to prune endpoint")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         "completed",
+		"endpoint_id":    ep.ID,
+		"deleted_events": deleted,
+		"duration_ms":    time.Since(start).Milliseconds(),
+	})
+}
+
 type endpointWithPublicURL struct {
 	endpoint.Endpoint
 	PublicURL string `json:"public_url"`
@@ -1499,6 +1600,15 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("failed to store event", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to store event")
 		return
+	}
+	effectiveLimit := 100
+	if ep.MaxStoredEvents != nil && *ep.MaxStoredEvents > 0 {
+		effectiveLimit = *ep.MaxStoredEvents
+	} else if s.system != nil {
+		effectiveLimit = s.system.GetInt(r.Context(), "max_events_per_endpoint", 100)
+	}
+	if s.evictor != nil {
+		s.evictor.Enqueue(ep.ID, effectiveLimit)
 	}
 	var bodyResponse []byte
 	if ep.CustomResponseBody != "" && ep.CustomResponseBody != `{"status":"accepted"}` {
@@ -1918,6 +2028,7 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		RateLimitPerMinute     *int       `json:"rate_limit_per_minute"`
 		ResponseMode           *string    `json:"response_mode"`
 		RetentionHours         *int       `json:"retention_hours"`
+		MaxStoredEvents        *int       `json:"max_stored_events"`
 		RetryMaxAttempts       *int       `json:"retry_max_attempts"`
 		RetryWindowHours       *int       `json:"retry_window_hours"`
 		RetryInitialDelaySecs  *int       `json:"retry_initial_delay_seconds"`
@@ -1942,6 +2053,7 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		RateLimitPerMinute:     body.RateLimitPerMinute,
 		ResponseMode:           body.ResponseMode,
 		RetentionHours:         body.RetentionHours,
+		MaxStoredEvents:        body.MaxStoredEvents,
 		RetryMaxAttempts:       body.RetryMaxAttempts,
 		RetryWindowHours:       body.RetryWindowHours,
 		RetryInitialDelaySecs:  body.RetryInitialDelaySecs,

@@ -17,6 +17,11 @@ import type {
   WorkspaceMember,
   WorkspaceRole,
   WorkspaceTokenScope,
+  CreateFeedbackPayload,
+  FeedbackItem,
+  FeedbackListResponse,
+  FeedbackStats,
+  UpdateFeedbackPayload,
 } from '../types'
 import { apiURL } from './apiBase'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken } from './auth'
@@ -507,3 +512,47 @@ export async function getReplayJob(jobId: string): Promise<ReplayJob> {
   const data = await request<{ job: ReplayJob }>(`/v1/replays/${jobId}`)
   return data.job
 }
+
+// --- Feedback ---
+
+export async function submitFeedback(payload: CreateFeedbackPayload): Promise<FeedbackItem> {
+  return request<FeedbackItem>('/v1/feedback', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function getAdminFeedback(params?: {
+  category?: string
+  status?: string
+  search?: string
+  limit?: number
+  offset?: number
+}): Promise<FeedbackListResponse> {
+  const sp = new URLSearchParams()
+  if (params?.category) sp.set('category', params.category)
+  if (params?.status) sp.set('status', params.status)
+  if (params?.search) sp.set('search', params.search)
+  if (params?.limit != null) sp.set('limit', String(params.limit))
+  if (params?.offset != null) sp.set('offset', String(params.offset))
+  const qs = sp.toString()
+  return request<FeedbackListResponse>(`/v1/admin/feedback${qs ? `?${qs}` : ''}`)
+}
+
+export async function getAdminFeedbackStats(): Promise<FeedbackStats> {
+  return request<FeedbackStats>('/v1/admin/feedback/stats')
+}
+
+export async function updateAdminFeedback(id: string, payload: UpdateFeedbackPayload): Promise<FeedbackItem> {
+  return request<FeedbackItem>(`/v1/admin/feedback/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteAdminFeedback(id: string): Promise<void> {
+  return request<void>(`/v1/admin/feedback/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+

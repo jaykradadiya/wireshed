@@ -9,6 +9,7 @@ import { AuthModal } from './components/auth/AuthModal'
 import { AdminPage } from './components/admin/AdminPage'
 import { OrgSettingsModal } from './components/organizations/OrgSettingsModal'
 import { WorkspaceSettingsModal } from './components/workspaces/WorkspaceSettingsModal'
+import { FeedbackModal } from './components/feedback/FeedbackModal'
 import { DeadLetterPanel } from './components/endpoints/DeadLetterPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { useBridge } from './hooks/useBridge'
@@ -75,6 +76,7 @@ export default function App() {
   const [removeEventBusy, setRemoveEventBusy] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [pendingInvite, setPendingInvite] = useState<string | null>(null)
   const inviteAttemptRef = useRef<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(
@@ -670,6 +672,7 @@ export default function App() {
       onQuickOpenSlug={handleQuickOpenSlug}
       onRemoveShared={removeSharedEndpoint}
       onSettings={() => setPanel('settings')}
+      onOpenFeedback={() => setFeedbackOpen(true)}
       onOpenAuth={() => setAuthOpen(true)}
       onOpenAdmin={() => {
         setAdminOpen(true)
@@ -891,6 +894,13 @@ export default function App() {
           onClose={() => setWorkspaceSettingsOpen(false)}
         />
       ) : null}
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onOpenChange={setFeedbackOpen}
+        user={user}
+        activeEndpointSlug={active?.slug ?? null}
+      />
     </DashboardLayout>
   )
 }

@@ -1,4 +1,4 @@
-import { ShieldAlertIcon, UserIcon } from 'lucide-react'
+import { MessageSquarePlusIcon, ShieldAlertIcon, UserIcon } from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,7 @@ type Props = {
   onQuickOpenSlug: (slug: string) => Promise<boolean>
   onRemoveShared?: (id: string) => void
   onSettings: () => void
+  onOpenFeedback: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
@@ -45,6 +46,7 @@ export function TopBar({
   onQuickOpenSlug,
   onRemoveShared,
   onSettings,
+  onOpenFeedback,
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
@@ -102,6 +104,17 @@ export function TopBar({
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={onSettings}>
           Settings
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onOpenFeedback}
+          className="gap-1.5 text-xs"
+          title="Submit bugs, feature requests, or feedback"
+        >
+          <MessageSquarePlusIcon className="size-3.5 text-indigo-500" />
+          <span>Feedback</span>
         </Button>
 
         {canAccessAdmin ? (

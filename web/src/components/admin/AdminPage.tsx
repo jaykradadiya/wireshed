@@ -9,6 +9,7 @@ import {
   ShieldAlertIcon,
   SlidersIcon,
   UsersIcon,
+  MessageSquareIcon,
 } from 'lucide-react'
 import { impersonateUser } from '../../lib/api'
 import { setAuthToken } from '../../lib/auth'
@@ -21,6 +22,7 @@ import { EndpointsTab } from './tabs/EndpointsTab'
 import { UsersTab } from './tabs/UsersTab'
 import { ConfigTab } from './tabs/ConfigTab'
 import { AuditLogTab } from './tabs/AuditLogTab'
+import { FeedbackTab } from './tabs/FeedbackTab'
 import type { User } from '../../types'
 
 type Props = {
@@ -30,14 +32,14 @@ type Props = {
   initialTab?: string
 }
 
-type TabKey = 'metrics' | 'organizations' | 'endpoints' | 'users' | 'config' | 'audit'
+type TabKey = 'metrics' | 'organizations' | 'endpoints' | 'users' | 'config' | 'audit' | 'feedback'
 
 export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'metrics' }: Props) {
   // Sync tab with URL hash if present (#admin/organizations, etc.)
   const [tab, setTab] = useState<TabKey>(() => {
     if (typeof window !== 'undefined' && window.location.hash.startsWith('#admin/')) {
       const sub = window.location.hash.replace('#admin/', '') as TabKey
-      if (['metrics', 'organizations', 'endpoints', 'users', 'config', 'audit'].includes(sub)) {
+      if (['metrics', 'organizations', 'endpoints', 'users', 'config', 'audit', 'feedback'].includes(sub)) {
         return sub
       }
     }
@@ -128,6 +130,7 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
     users: 'Registered User Accounts',
     config: 'Retention & Storage Rules',
     audit: 'Forensic Audit Log',
+    feedback: 'Feedback & Bug Reports',
   }
 
   return (
@@ -330,6 +333,21 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
                 <span>Forensic Audit</span>
               </div>
             </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabChange('feedback')}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition cursor-pointer ${
+                tab === 'feedback'
+                  ? 'bg-primary text-primary-foreground shadow-xs'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <MessageSquareIcon className="size-4 shrink-0" />
+                <span>Feedback & Bugs</span>
+              </div>
+            </button>
           </div>
 
           {/* Sidebar Footer User Info */}
@@ -409,6 +427,10 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
 
             {tab === 'audit' && (
               <AuditLogTab organizations={organizations} />
+            )}
+
+            {tab === 'feedback' && (
+              <FeedbackTab />
             )}
           </div>
         </main>

@@ -1,0 +1,381 @@
+import { useState, useId } from 'react'
+import {
+  BugIcon,
+  LightbulbIcon,
+  SparklesIcon,
+  MessageSquareIcon,
+  CheckCircle2Icon,
+  InfoIcon,
+  Loader2Icon,
+  AlertTriangleIcon,
+} from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { submitFeedback } from '../../lib/api'
+import { toast } from 'sonner'
+import type { FeedbackCategory, FeedbackItem, FeedbackSeverity, User } from '../../types'
+
+type Props = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  user: User | null
+  activeEndpointSlug?: string | null
+}
+
+const CATEGORIES: {
+  key: FeedbackCategory
+  label: string
+  icon: typeof BugIcon
+  desc: string
+  color: string
+}[] = [
+  {
+    key: 'bug',
+    label: 'Bug Report',
+    icon: BugIcon,
+    desc: 'Something is broken or behaving unexpectedly',
+    color: 'text-rose-500 border-rose-500/30 bg-rose-500/10 hover:border-rose-500/60',
+  },
+  {
+    key: 'feature_request',
+    label: 'Feature Request',
+    icon: LightbulbIcon,
+    desc: 'Ideas for new capabilities, tools, or integrations',
+    color: 'text-amber-500 border-amber-500/30 bg-amber-500/10 hover:border-amber-500/60',
+  },
+  {
+    key: 'improvement',
+    label: 'Improvement',
+    icon: SparklesIcon,
+    desc: 'Enhance existing workflows, UI, or performance',
+    color: 'text-blue-500 border-blue-500/30 bg-blue-500/10 hover:border-blue-500/60',
+  },
+  {
+    key: 'general',
+    label: 'Feedback',
+    icon: MessageSquareIcon,
+    desc: 'General comments, praises, or questions',
+    color: 'text-emerald-500 border-emerald-500/30 bg-emerald-500/10 hover:border-emerald-500/60',
+  },
+]
+
+const SEVERITIES: { key: FeedbackSeverity; label: string; color: string }[] = [
+  { key: 'low', label: 'Low', color: 'border-slate-500/40 text-slate-400' },
+  { key: 'medium', label: 'Medium', color: 'border-blue-500/50 text-blue-400' },
+  { key: 'high', label: 'High', color: 'border-amber-500/60 text-amber-400' },
+  { key: 'critical', label: 'Critical', color: 'border-rose-500/70 text-rose-400 font-semibold' },
+]
+
+export function FeedbackModal({ open, onOpenChange, user, activeEndpointSlug }: Props) {
+  const [category, setCategory] = useState<FeedbackCategory>('bug')
+  const [severity, setSeverity] = useState<FeedbackSeverity>('medium')
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [contactEmail, setContactEmail] = useState(user?.email || '')
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [submittedItem, setSubmittedItem] = useState<FeedbackItem | null>(null)
+
+  const titleId = useId()
+  const descId = useId()
+  const emailId = useId()
+
+  const handleReset = () => {
+    setTitle('')
+    setDescription('')
+    setSubmittedItem(null)
+    setCategory('bug')
+    setSeverity('medium')
+    setContactEmail(user?.email || '')
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!title.trim()) {
+      toast.error('Please enter a title or summary')
+      return
+    }
+    if (!description.trim()) {
+      toast.error('Please provide a description')
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const metadata: Record<string, unknown> = {}
+      if (includeDiagnostics && typeof window !== 'undefined') {
+        metadata.page_url = window.location.href
+        metadata.viewport = `${window.innerWidth}x${window.innerHeight}`
+        metadata.screen = `${window.screen.width}x${window.screen.height}`
+        metadata.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+        if (activeEndpointSlug) {
+          metadata.active_endpoint = activeEndpointSlug
+        }
+      }
+
+      const item = await submitFeedback({
+        category,
+        title: title.trim(),
+        description: description.trim(),
+        severity: category === 'bug' ? severity : undefined,
+        contact_email: contactEmail.trim() || undefined,
+        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      })
+
+      setSubmittedItem(item)
+      toast.success('Feedback submitted successfully. Thank you!')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to submit feedback')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          handleReset()
+        }
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto sm:rounded-xl border-border bg-card p-6 shadow-2xl">
+        {submittedItem ? (
+          <div className="py-6 text-center space-y-4">
+            <div className="inline-flex size-14 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shadow-inner">
+              <CheckCircle2Icon className="size-8 animate-in zoom-in-75 duration-300" />
+            </div>
+            <div className="space-y-1">
+              <DialogTitle className="text-xl font-bold tracking-tight text-foreground">
+                Thank You for Your Feedback!
+              </DialogTitle>
+              <DialogDescription className="text-sm text-muted-foreground">
+                Your report has been received and logged. Reference ID:{' '}
+                <code className="text-xs px-1.5 py-0.5 rounded bg-muted font-mono font-medium text-foreground">
+                  {submittedItem.id.slice(0, 8)}
+                </code>
+              </DialogDescription>
+            </div>
+            <div className="p-4 rounded-lg bg-muted/40 border border-border/60 text-left text-xs space-y-1.5">
+              <div className="font-semibold text-foreground flex items-center justify-between">
+                <span>{submittedItem.title}</span>
+                <Badge variant="outline" className="capitalize text-[10px]">
+                  {submittedItem.category.replace('_', ' ')}
+                </Badge>
+              </div>
+              <p className="text-muted-foreground line-clamp-2">{submittedItem.description}</p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={handleReset}>
+                Send Another
+              </Button>
+              <Button size="sm" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <DialogHeader className="space-y-1 text-left">
+              <DialogTitle className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
+                <MessageSquareIcon className="size-5 text-indigo-500" />
+                Share Feedback & Report Issues
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Help us improve WireShed. Report a bug, suggest features, or share your thoughts.
+              </DialogDescription>
+            </DialogHeader>
+
+            {/* Category selection */}
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Feedback Type
+              </Label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {CATEGORIES.map((c) => {
+                  const Icon = c.icon
+                  const isSelected = category === c.key
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => setCategory(c.key)}
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 text-center transition-all ${
+                        isSelected
+                          ? `${c.color} border-current shadow-sm`
+                          : 'border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+                      }`}
+                    >
+                      <Icon className="size-4 shrink-0" />
+                      <span className="text-xs font-semibold leading-none">{c.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Severity selector (shown for bugs) */}
+            {category === 'bug' ? (
+              <div className="space-y-1.5 rounded-lg border border-rose-500/20 bg-rose-500/5 p-3">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                    <AlertTriangleIcon className="size-3.5" />
+                    Bug Severity
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground">How impactful is this issue?</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  {SEVERITIES.map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      onClick={() => setSeverity(s.key)}
+                      className={`py-1 px-2 rounded text-xs text-center border transition-all ${
+                        severity === s.key
+                          ? `bg-background ${s.color} border-current shadow-xs`
+                          : 'border-border/50 text-muted-foreground hover:bg-muted/40'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Title field */}
+            <div className="space-y-1.5">
+              <Label htmlFor={titleId} className="text-xs font-semibold text-foreground">
+                Title / Summary <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                id={titleId}
+                type="text"
+                placeholder={
+                  category === 'bug'
+                    ? 'e.g. Webhook events not updating in real time'
+                    : category === 'feature_request'
+                    ? 'e.g. Export payload as cURL command'
+                    : 'e.g. Faster filter response time'
+                }
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={255}
+                required
+                className="text-sm bg-background border-border"
+              />
+            </div>
+
+            {/* Description field */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor={descId} className="text-xs font-semibold text-foreground">
+                  Description <span className="text-rose-500">*</span>
+                </Label>
+                <span className="text-[10px] text-muted-foreground">
+                  {description.length} / 5000 characters
+                </span>
+              </div>
+              <textarea
+                id={descId}
+                rows={4}
+                placeholder={
+                  category === 'bug'
+                    ? 'Describe what happened, steps to reproduce, and what you expected...'
+                    : category === 'feature_request'
+                    ? 'Explain the feature you would like to see and why it would be helpful...'
+                    : 'Tell us how we can make WireShed better for you...'
+                }
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={5000}
+                required
+                className="w-full rounded-md border border-border bg-background p-2.5 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-ring resize-y min-h-[90px]"
+              />
+            </div>
+
+            {/* Contact Email */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor={emailId} className="text-xs font-semibold text-foreground">
+                  Contact Email <span className="text-[10px] text-muted-foreground font-normal">(optional)</span>
+                </Label>
+                {user ? (
+                  <span className="text-[10px] text-emerald-500 font-medium">Logged in account</span>
+                ) : null}
+              </div>
+              <Input
+                id={emailId}
+                type="email"
+                placeholder="your.email@example.com (if you'd like a follow-up)"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                className="text-sm bg-background border-border"
+              />
+            </div>
+
+            {/* Diagnostics details checkbox */}
+            <div className="rounded-lg border border-border/60 bg-muted/30 p-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer text-xs select-none">
+                <input
+                  type="checkbox"
+                  checked={includeDiagnostics}
+                  onChange={(e) => setIncludeDiagnostics(e.target.checked)}
+                  className="mt-0.5 size-3.5 rounded border-border accent-primary cursor-pointer"
+                />
+                <div className="space-y-0.5">
+                  <span className="font-medium text-foreground flex items-center gap-1.5">
+                    <InfoIcon className="size-3 text-muted-foreground" />
+                    Attach browser & system context
+                  </span>
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    Includes current page URL, browser dimensions, and active endpoint slug to help resolve technical bugs faster.
+                  </p>
+                </div>
+              </label>
+            </div>
+
+            <DialogFooter className="gap-2 sm:gap-0 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onOpenChange(false)}
+                disabled={submitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={submitting || !title.trim() || !description.trim()}
+                className="gap-1.5 shadow-sm"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                    Submitting…
+                  </>
+                ) : (
+                  'Submit Feedback'
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}

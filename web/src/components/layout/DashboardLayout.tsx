@@ -19,6 +19,7 @@ type Props = {
   onQuickOpenSlug: (slug: string) => Promise<boolean>
   onRemoveShared?: (id: string) => void
   onSettings: () => void
+  onOpenFeedback: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
@@ -42,6 +43,7 @@ export function DashboardLayout({
   onQuickOpenSlug,
   onRemoveShared,
   onSettings,
+  onOpenFeedback,
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
@@ -83,6 +85,7 @@ export function DashboardLayout({
         onQuickOpenSlug={onQuickOpenSlug}
         onRemoveShared={onRemoveShared}
         onSettings={onSettings}
+        onOpenFeedback={onOpenFeedback}
         onOpenAuth={onOpenAuth}
         onOpenAdmin={onOpenAdmin}
         onOpenOrgSettings={onOpenOrgSettings}

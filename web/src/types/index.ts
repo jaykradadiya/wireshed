@@ -301,3 +301,58 @@ export interface IPRule {
   cidr: string
   action: 'allow' | 'block'
 }
+
+export type FeedbackCategory = 'bug' | 'feature_request' | 'improvement' | 'general'
+export type FeedbackSeverity = 'low' | 'medium' | 'high' | 'critical'
+export type FeedbackStatus = 'open' | 'under_review' | 'planned' | 'in_progress' | 'resolved' | 'closed'
+
+export interface FeedbackItem {
+  id: string
+  category: FeedbackCategory
+  title: string
+  description: string
+  severity: FeedbackSeverity
+  status: FeedbackStatus
+  user_id?: string | null
+  user_email?: string | null
+  contact_email: string
+  device_id?: string
+  metadata: Record<string, unknown>
+  admin_notes: string
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateFeedbackPayload {
+  category: FeedbackCategory
+  title: string
+  description: string
+  severity?: FeedbackSeverity
+  contact_email?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface UpdateFeedbackPayload {
+  status?: FeedbackStatus
+  severity?: FeedbackSeverity
+  admin_notes?: string
+}
+
+export interface FeedbackStats {
+  total: number
+  open: number
+  bugs: number
+  feature_requests: number
+  improvements: number
+  general: number
+  resolved: number
+}
+
+export interface FeedbackListResponse {
+  items: FeedbackItem[]
+  total: number
+  stats: FeedbackStats
+  limit: number
+  offset: number
+}
+

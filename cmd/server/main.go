@@ -17,6 +17,7 @@ import (
 	"github.com/wireshed/wireshed/internal/database"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
+	"github.com/wireshed/wireshed/internal/feedback"
 	"github.com/wireshed/wireshed/internal/metrics"
 	"github.com/wireshed/wireshed/internal/organization"
 	"github.com/wireshed/wireshed/internal/retention"
@@ -58,6 +59,7 @@ func main() {
 	authStore := auth.NewStore(pool, cfg.AdminAPIKey)
 	systemStore := system.NewStore(pool)
 	organizationStore := organization.NewStore(pool)
+	feedbackStore := feedback.NewStore(pool)
 	hub := bridge.NewHub(logger, cfg.WebOrigin)
 	metricsCollector := metrics.NewCollector(pool, hub.ConnectionCount)
 
@@ -71,6 +73,7 @@ func main() {
 		System:        systemStore,
 		Metrics:       metricsCollector,
 		Organizations: organizationStore,
+		Feedback:      feedbackStore,
 		Hub:           hub,
 		Pinger:        pool,
 		Logger:        logger,

@@ -24,6 +24,7 @@ import (
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
 	"github.com/wireshed/wireshed/internal/metrics"
+	"github.com/wireshed/wireshed/internal/feedback"
 	"github.com/wireshed/wireshed/internal/organization"
 )
 
@@ -148,6 +149,15 @@ type OrganizationStore interface {
 	RemoveWorkspaceMember(ctx context.Context, workspaceID, actorID, userID uuid.UUID) error
 }
 
+type FeedbackStore interface {
+	Create(ctx context.Context, in feedback.CreateInput) (feedback.FeedbackItem, error)
+	List(ctx context.Context, f feedback.ListFilter) ([]feedback.FeedbackItem, int, error)
+	GetByID(ctx context.Context, id uuid.UUID) (feedback.FeedbackItem, error)
+	Update(ctx context.Context, id uuid.UUID, in feedback.UpdateInput) (feedback.FeedbackItem, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+	GetStats(ctx context.Context) (feedback.Stats, error)
+}
+
 type Dispatcher interface {
 	HasClients(slug string) bool
 	DispatchToSlug(slug string, ev bridge.DispatchEvent) int
@@ -168,6 +178,7 @@ type Server struct {
 	system        SystemStore
 	metrics       MetricsCollector
 	organizations OrganizationStore
+	feedback      FeedbackStore
 	hub           Dispatcher
 	pinger        Pinger
 	logger        *slog.Logger
@@ -188,6 +199,7 @@ type Options struct {
 	System        SystemStore
 	Metrics       MetricsCollector
 	Organizations OrganizationStore
+	Feedback      FeedbackStore
 	Hub           Dispatcher
 	Pinger        Pinger
 	Logger        *slog.Logger
@@ -206,6 +218,7 @@ func NewServer(opts Options) *Server {
 		system:        opts.System,
 		metrics:       opts.Metrics,
 		organizations: opts.Organizations,
+		feedback:      opts.Feedback,
 		hub:           opts.Hub,
 		pinger:        opts.Pinger,
 		logger:        opts.Logger,
@@ -358,7 +371,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/admin/prune", s.adminOnly(s.handleAdminTriggerPrune))
 	s.mux.HandleFunc("GET /v1/admin/endpoints", s.adminOnly(s.handleAdminEndpoints))
 	s.mux.HandleFunc("GET /v1/admin/organizations", s.adminOnly(s.handleAdminOrganizations))
+	s.mux.HandleFunc("GET /v1/admin/feedback", s.adminOnly(s.handleAdminListFeedback))
+	s.mux.HandleFunc("GET /v1/admin/feedback/stats", s.adminOnly(s.handleAdminFeedbackStats))
+	s.mux.HandleFunc("PATCH /v1/admin/feedback/{id}", s.adminOnly(s.handleAdminUpdateFeedback))
+	s.mux.HandleFunc("DELETE /v1/admin/feedback/{id}", s.adminOnly(s.handleAdminDeleteFeedback))
 
+	s.mux.HandleFunc("POST /v1/feedback", s.handleCreateFeedback)
 	s.mux.HandleFunc("POST /v1/endpoints", s.handleCreateEndpoint)
 	s.mux.HandleFunc("GET /v1/endpoints", s.handleListEndpoints)
 	s.mux.HandleFunc("GET /v1/endpoints/{slug}", s.handleGetEndpointBySlug)
@@ -1584,6 +1602,204 @@ func (s *Server) handleAdminOrganizations(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"organizations": list})
+}
+
+func (s *Server) handleCreateFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeError(w, http.StatusNotImplemented, "feedback service not available")
+		return
+	}
+
+	var in struct {
+		Category     string         `json:"category"`
+		Title        string         `json:"title"`
+		Description  string         `json:"description"`
+		Severity     string         `json:"severity"`
+		ContactEmail string         `json:"contact_email"`
+		Metadata     map[string]any `json:"metadata"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	if len(title) > 255 {
+		writeError(w, http.StatusBadRequest, "title cannot exceed 255 characters")
+		return
+	}
+
+	desc := strings.TrimSpace(in.Description)
+	if desc == "" {
+		writeError(w, http.StatusBadRequest, "description is required")
+		return
+	}
+
+	cat := strings.ToLower(strings.TrimSpace(in.Category))
+	switch cat {
+	case feedback.CategoryBug, feedback.CategoryFeatureRequest, feedback.CategoryImprovement, feedback.CategoryGeneral:
+	case "feature":
+		cat = feedback.CategoryFeatureRequest
+	default:
+		cat = feedback.CategoryGeneral
+	}
+
+	sev := strings.ToLower(strings.TrimSpace(in.Severity))
+	switch sev {
+	case feedback.SeverityLow, feedback.SeverityMedium, feedback.SeverityHigh, feedback.SeverityCritical:
+	default:
+		sev = feedback.SeverityMedium
+	}
+
+	createIn := feedback.CreateInput{
+		Category:     cat,
+		Title:        title,
+		Description:  desc,
+		Severity:     sev,
+		ContactEmail: strings.TrimSpace(in.ContactEmail),
+		DeviceID:     r.Header.Get(deviceIDHeaderKey),
+		Metadata:     in.Metadata,
+	}
+
+	if createIn.Metadata == nil {
+		createIn.Metadata = make(map[string]any)
+	}
+	createIn.Metadata["ip"] = clientIP(r)
+	createIn.Metadata["user_agent"] = r.UserAgent()
+
+	if claims := s.extractClaims(r); claims != nil {
+		createIn.UserID = &claims.UserID
+		if createIn.ContactEmail == "" {
+			createIn.ContactEmail = claims.Email
+		}
+	}
+
+	item, err := s.feedback.Create(r.Context(), createIn)
+	if err != nil {
+		s.logger.Error("failed to create feedback", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to record feedback")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (s *Server) handleAdminListFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeError(w, http.StatusNotImplemented, "feedback service not available")
+		return
+	}
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+
+	filter := feedback.ListFilter{
+		Category: q.Get("category"),
+		Status:   q.Get("status"),
+		Search:   q.Get("search"),
+		Limit:    limit,
+		Offset:   offset,
+	}
+
+	items, total, err := s.feedback.List(r.Context(), filter)
+	if err != nil {
+		s.logger.Error("failed to list feedback", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to query feedback")
+		return
+	}
+
+	stats, _ := s.feedback.GetStats(r.Context())
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  items,
+		"total":  total,
+		"stats":  stats,
+		"limit":  limit,
+		"offset": offset,
+	})
+}
+
+func (s *Server) handleAdminFeedbackStats(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeError(w, http.StatusNotImplemented, "feedback service not available")
+		return
+	}
+
+	stats, err := s.feedback.GetStats(r.Context())
+	if err != nil {
+		s.logger.Error("failed to get feedback stats", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to query feedback stats")
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleAdminUpdateFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeError(w, http.StatusNotImplemented, "feedback service not available")
+		return
+	}
+
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid feedback id")
+		return
+	}
+
+	var in feedback.UpdateInput
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	updated, err := s.feedback.Update(r.Context(), id, in)
+	if err != nil {
+		if errors.Is(err, feedback.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "feedback not found")
+			return
+		}
+		s.logger.Error("failed to update feedback", "error", err, "id", id)
+		writeError(w, http.StatusInternalServerError, "failed to update feedback")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminDeleteFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeError(w, http.StatusNotImplemented, "feedback service not available")
+		return
+	}
+
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid feedback id")
+		return
+	}
+
+	if err := s.feedback.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, feedback.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "feedback not found")
+			return
+		}
+		s.logger.Error("failed to delete feedback", "error", err, "id", id)
+		writeError(w, http.StatusInternalServerError, "failed to delete feedback")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {

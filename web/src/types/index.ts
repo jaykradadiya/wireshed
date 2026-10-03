@@ -100,15 +100,69 @@ export interface EventDetail {
   attempts: EventAttempt[]
 }
 
+export interface EndpointVolumeMetric {
+  id: string
+  name: string
+  slug: string
+  event_count: number
+}
+
 export interface SystemMetrics {
+  // Database Footprint
   database_size_bytes: number
   database_size_pretty: string
   total_events: number
   total_endpoints: number
   total_users: number
+
+  // Go Runtime & Concurrency
   heap_alloc_bytes: number
+  go_sys_bytes?: number
   num_goroutines: number
   active_ws_connections: number
+  num_cpu?: number
+  go_version?: string
+  server_uptime_seconds?: number
+  gc_pause_total_ms?: number
+  num_gc?: number
+
+  // Host & Container Hardware Telemetry
+  system_total_memory_bytes?: number
+  system_used_memory_bytes?: number
+  system_memory_percent?: number
+  process_rss_bytes?: number
+  cpu_usage_percent?: number
+  disk_total_bytes?: number
+  disk_available_bytes?: number
+  disk_used_percent?: number
+
+  // Postgres Connection Pool
+  pg_pool_max_conns?: number
+  pg_pool_total_conns?: number
+  pg_pool_idle_conns?: number
+  pg_pool_acquired_conns?: number
+
+  // Ingress & Traffic (Last 24h)
+  events_24h?: number
+  ingress_bytes_24h?: number
+  ingress_bytes_pretty?: string
+
+  // Webhook Delivery Pipeline Status
+  status_forwarded?: number
+  status_failed?: number
+  status_queued?: number
+  status_dead_lettered?: number
+  delivery_success_rate?: number
+
+  // Downstream Target Latency & Responses
+  avg_delivery_duration_ms?: number
+  p95_delivery_duration_ms?: number
+  response_2xx?: number
+  response_4xx?: number
+  response_5xx?: number
+
+  // Fleet Leaderboard
+  top_endpoints?: EndpointVolumeMetric[]
 }
 
 export interface DispatchFrame {

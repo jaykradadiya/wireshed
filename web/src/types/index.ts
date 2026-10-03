@@ -44,6 +44,16 @@ export interface Endpoint {
   created_by_user_id?: string | null
   created_at: string
   public_url?: string
+  stats?: EndpointStats
+}
+
+export interface EndpointStats {
+  total_events: number
+  total_attempts: number
+  forwarded: number
+  failed: number
+  retriggered: number
+  success_rate: number
 }
 
 export interface WebhookEvent {

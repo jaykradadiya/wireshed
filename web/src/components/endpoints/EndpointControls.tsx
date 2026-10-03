@@ -1,3 +1,4 @@
+import type { EndpointStats } from '../../types'
 import { CorsRequirements } from '../CorsRequirements'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +17,7 @@ type Props = {
   visibility?: 'public' | 'private'
   secretKey?: string
   slug?: string
+  stats?: EndpointStats
   sendTestDisabled?: boolean
   onBridgeEnabledChange: (value: boolean) => void
   onForwardingChange: (value: boolean) => void
@@ -35,6 +37,7 @@ export function EndpointControls({
   visibility = 'public',
   secretKey: _secretKey,
   slug: _slug,
+  stats,
   sendTestDisabled,
   onBridgeEnabledChange,
   onForwardingChange,
@@ -73,17 +76,43 @@ export function EndpointControls({
             </code>
           </div>
         </div>
-        {hasForwardTo ? (
-          connected ? (
-            <Badge className="border-transparent bg-emerald-600 font-mono text-white">
-              Bridge connected
-            </Badge>
-          ) : (
-            <Badge variant="destructive" className="font-mono">
-              Bridge disconnected
-            </Badge>
-          )
-        ) : null}
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          {hasForwardTo ? (
+            connected ? (
+              <Badge className="border-transparent bg-emerald-600 font-mono text-white">
+                Bridge connected
+              </Badge>
+            ) : (
+              <Badge variant="destructive" className="font-mono">
+                Bridge disconnected
+              </Badge>
+            )
+          ) : null}
+
+          {stats ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
+                Events: <strong className="text-foreground">{stats.total_events}</strong>
+              </span>
+              <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
+                Attempts: <strong className="text-foreground">{stats.total_attempts}</strong>
+              </span>
+              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-600 dark:text-emerald-400">
+                Forwarded: <strong>{stats.forwarded}</strong>
+              </span>
+              {stats.failed > 0 ? (
+                <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-600 dark:text-rose-400">
+                  Failed: <strong>{stats.failed}</strong>
+                </span>
+              ) : null}
+              {stats.retriggered > 0 ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 dark:text-amber-400">
+                  Retriggers: <strong>{stats.retriggered}</strong>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {!hasBridgeToken ? (

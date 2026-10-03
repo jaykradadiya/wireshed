@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Endpoint, Organization, SystemMetrics, User } from '../types'
+import type { Endpoint, EndpointStats, Organization, SystemMetrics, User } from '../types'
 import {
   getAdminConfig,
   getAdminEndpoints,
@@ -15,6 +15,7 @@ export function useAdminConsole(open: boolean) {
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [allEndpoints, setAllEndpoints] = useState<Endpoint[]>([])
+  const [totalAnalytics, setTotalAnalytics] = useState<EndpointStats | null>(null)
   const [organizations, setOrganizations] = useState<Organization[]>([])
   const [retentionHours, setRetentionHours] = useState('72')
   const [maxDBSizeMB, setMaxDBSizeMB] = useState('400')
@@ -30,7 +31,7 @@ export function useAdminConsole(open: boolean) {
     setLoading(true)
     setError(null)
     try {
-      const [m, u, c, ep, orgs] = await Promise.all([
+      const [m, u, c, epRes, orgs] = await Promise.all([
         getAdminMetrics().catch(() => null),
         getAdminUsers()
           .then((res) => res.users)
@@ -38,16 +39,15 @@ export function useAdminConsole(open: boolean) {
         getAdminConfig()
           .then((res) => (res.configs || {}) as Record<string, unknown>)
           .catch(() => ({}) as Record<string, unknown>),
-        getAdminEndpoints()
-          .then((res) => res.endpoints)
-          .catch(() => []),
+        getAdminEndpoints().catch((): { endpoints: Endpoint[]; total_analytics?: EndpointStats } => ({ endpoints: [] })),
         getAdminOrganizations()
           .then((res) => res.organizations)
           .catch(() => []),
       ])
       if (m) setMetrics(m)
       setUsers(u)
-      setAllEndpoints(ep)
+      setAllEndpoints(epRes.endpoints || [])
+      if (epRes.total_analytics) setTotalAnalytics(epRes.total_analytics)
       setOrganizations(orgs)
       if (c.retention_hours != null) setRetentionHours(String(c.retention_hours))
       if (c.max_db_size_mb != null) setMaxDBSizeMB(String(c.max_db_size_mb))
@@ -93,6 +93,7 @@ export function useAdminConsole(open: boolean) {
     metrics,
     users,
     allEndpoints,
+    totalAnalytics,
     organizations,
     retentionHours,
     setRetentionHours,

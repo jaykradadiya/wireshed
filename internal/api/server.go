@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -89,6 +90,7 @@ type EventStore interface {
 	PruneOldestBounded(ctx context.Context, endpointID uuid.UUID, limit, batchCap int) (int64, error)
 	PruneEndpointToLimit(ctx context.Context, endpointID uuid.UUID, limit int) (int64, error)
 	DeleteExcessEventsByEndpoint(ctx context.Context, defaultLimit int) (int64, error)
+	GetEndpointStats(ctx context.Context, endpointIDs ...uuid.UUID) (map[uuid.UUID]event.EndpointStats, error)
 }
 
 type UserStore interface {
@@ -1498,7 +1500,50 @@ func (s *Server) handleEndpointPrune(w http.ResponseWriter, r *http.Request) {
 
 type endpointWithPublicURL struct {
 	endpoint.Endpoint
-	PublicURL string `json:"public_url"`
+	PublicURL string              `json:"public_url"`
+	Stats     event.EndpointStats `json:"stats"`
+}
+
+func (s *Server) endpointWithStats(ctx context.Context, ep endpoint.Endpoint) endpointWithPublicURL {
+	st := event.EndpointStats{SuccessRate: 100.0}
+	if s.events != nil {
+		if m, err := s.events.GetEndpointStats(ctx, ep.ID); err == nil {
+			if val, ok := m[ep.ID]; ok {
+				st = val
+			}
+		}
+	}
+	return endpointWithPublicURL{
+		Endpoint:  ep,
+		PublicURL: s.publicBase + "/h/" + ep.Slug,
+		Stats:     st,
+	}
+}
+
+func (s *Server) endpointsWithStats(ctx context.Context, list []endpoint.Endpoint) []endpointWithPublicURL {
+	epIDs := make([]uuid.UUID, 0, len(list))
+	for _, ep := range list {
+		epIDs = append(epIDs, ep.ID)
+	}
+	var statsMap map[uuid.UUID]event.EndpointStats
+	if s.events != nil && len(epIDs) > 0 {
+		statsMap, _ = s.events.GetEndpointStats(ctx, epIDs...)
+	}
+	out := make([]endpointWithPublicURL, 0, len(list))
+	for _, ep := range list {
+		st := event.EndpointStats{SuccessRate: 100.0}
+		if statsMap != nil {
+			if val, ok := statsMap[ep.ID]; ok {
+				st = val
+			}
+		}
+		out = append(out, endpointWithPublicURL{
+			Endpoint:  ep,
+			PublicURL: s.publicBase + "/h/" + ep.Slug,
+			Stats:     st,
+		})
+	}
+	return out
 }
 
 func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -1507,11 +1552,25 @@ func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list all endpoints")
 		return
 	}
-	out := make([]endpointWithPublicURL, 0, len(list))
-	for _, ep := range list {
-		out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
+	out := s.endpointsWithStats(r.Context(), list)
+
+	var fleetStats event.EndpointStats
+	fleetStats.SuccessRate = 100.0
+	for _, ep := range out {
+		fleetStats.TotalEvents += ep.Stats.TotalEvents
+		fleetStats.TotalAttempts += ep.Stats.TotalAttempts
+		fleetStats.Forwarded += ep.Stats.Forwarded
+		fleetStats.Failed += ep.Stats.Failed
+		fleetStats.Retriggered += ep.Stats.Retriggered
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
+	if attempted := fleetStats.Forwarded + fleetStats.Failed; attempted > 0 {
+		fleetStats.SuccessRate = math.Round((float64(fleetStats.Forwarded)/float64(attempted))*1000) / 10
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"endpoints":       out,
+		"total_analytics": fleetStats,
+	})
 }
 
 func (s *Server) handleAdminOrganizations(w http.ResponseWriter, r *http.Request) {
@@ -1912,7 +1971,7 @@ func (s *Server) handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"endpoint":   endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug},
+		"endpoint":   s.endpointWithStats(r.Context(), ep),
 		"public_url": s.publicBase + "/h/" + ep.Slug,
 	})
 }
@@ -1944,11 +2003,7 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 			return
 		}
-		out := make([]endpointWithPublicURL, 0, len(list))
-		for _, ep := range list {
-			out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
+		writeJSON(w, http.StatusOK, map[string]any{"endpoints": s.endpointsWithStats(r.Context(), list)})
 		return
 	}
 
@@ -1972,11 +2027,7 @@ func (s *Server) handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list endpoints")
 		return
 	}
-	out := make([]endpointWithPublicURL, 0, len(list))
-	for _, ep := range list {
-		out = append(out, endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
+	writeJSON(w, http.StatusOK, map[string]any{"endpoints": s.endpointsWithStats(r.Context(), list)})
 }
 
 func (s *Server) handleGetEndpointBySlug(w http.ResponseWriter, r *http.Request) {
@@ -1991,7 +2042,7 @@ func (s *Server) handleGetEndpointBySlug(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   endpointWithPublicURL{Endpoint: ep, PublicURL: s.publicBase + "/h/" + ep.Slug},
+		"endpoint":   s.endpointWithStats(r.Context(), ep),
 		"public_url": s.publicBase + "/h/" + ep.Slug,
 	})
 }
@@ -2066,7 +2117,7 @@ func (s *Server) handlePatchEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   endpointWithPublicURL{Endpoint: updated, PublicURL: s.publicBase + "/h/" + updated.Slug},
+		"endpoint":   s.endpointWithStats(r.Context(), updated),
 		"public_url": s.publicBase + "/h/" + updated.Slug,
 	})
 }

@@ -1165,3 +1165,67 @@ func nullIfEmpty(s string) any {
 	}
 	return s
 }
+
+type EndpointStats struct {
+	TotalEvents   int64   `json:"total_events"`
+	TotalAttempts int64   `json:"total_attempts"`
+	Forwarded     int64   `json:"forwarded"`
+	Failed        int64   `json:"failed"`
+	Retriggered   int64   `json:"retriggered"`
+	SuccessRate   float64 `json:"success_rate"`
+}
+
+// GetEndpointStats computes event volume, forwarding success, failure, attempts, and retrigger totals.
+func (s *Store) GetEndpointStats(ctx context.Context, endpointIDs ...uuid.UUID) (map[uuid.UUID]EndpointStats, error) {
+	query := `
+		SELECT 
+			we.endpoint_id,
+			COUNT(DISTINCT we.id) AS total_events,
+			COUNT(DISTINCT we.id) FILTER (WHERE we.forwarding_status = 'FORWARDED') AS forwarded,
+			COUNT(DISTINCT we.id) FILTER (WHERE we.forwarding_status IN ('FAILED', 'DEAD_LETTERED')) AS failed,
+			COUNT(ea.id) AS total_attempts,
+			COALESCE(COUNT(ea.id) - COUNT(DISTINCT ea.event_id), 0) AS retriggered
+		FROM webhook_events we
+		LEFT JOIN event_attempts ea ON ea.event_id = we.id
+	`
+	var rows pgx.Rows
+	var err error
+	if len(endpointIDs) > 0 {
+		query += " WHERE we.endpoint_id = ANY($1) GROUP BY we.endpoint_id"
+		rows, err = s.pool.Query(ctx, query, endpointIDs)
+	} else {
+		query += " GROUP BY we.endpoint_id"
+		rows, err = s.pool.Query(ctx, query)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get endpoint stats: %w", err)
+	}
+	defer rows.Close()
+
+	result := make(map[uuid.UUID]EndpointStats)
+	for rows.Next() {
+		var epID uuid.UUID
+		var st EndpointStats
+		if err := rows.Scan(
+			&epID,
+			&st.TotalEvents,
+			&st.Forwarded,
+			&st.Failed,
+			&st.TotalAttempts,
+			&st.Retriggered,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan endpoint stats: %w", err)
+		}
+		if st.Retriggered < 0 {
+			st.Retriggered = 0
+		}
+		attempted := st.Forwarded + st.Failed
+		if attempted > 0 {
+			st.SuccessRate = math.Round((float64(st.Forwarded)/float64(attempted))*1000) / 10
+		} else {
+			st.SuccessRate = 100.0
+		}
+		result[epID] = st
+	}
+	return result, rows.Err()
+}

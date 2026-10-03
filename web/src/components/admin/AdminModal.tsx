@@ -40,6 +40,7 @@ export function AdminModal({ open, onClose, onImpersonateSuccess }: Props) {
     metrics,
     users,
     allEndpoints,
+    totalAnalytics,
     organizations,
     retentionHours,
     setRetentionHours,
@@ -155,7 +156,12 @@ export function AdminModal({ open, onClose, onImpersonateSuccess }: Props) {
             />
           </TabsContent>
           <TabsContent value="endpoints">
-            <EndpointsTab endpoints={allEndpoints} usersByID={usersByID} />
+            <EndpointsTab
+              endpoints={allEndpoints}
+              usersByID={usersByID}
+              totalAnalytics={totalAnalytics}
+              metrics={metrics}
+            />
           </TabsContent>
           <TabsContent value="organizations">
             <OrganizationsTab

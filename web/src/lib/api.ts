@@ -1,6 +1,7 @@
 import type {
   AuditEntry,
   Endpoint,
+  EndpointStats,
   EventDetail,
   IPRule,
   Invitation,
@@ -159,7 +160,7 @@ export async function triggerEndpointPrune(
   })
 }
 
-export async function getAdminEndpoints(): Promise<{ endpoints: Endpoint[] }> {
+export async function getAdminEndpoints(): Promise<{ endpoints: Endpoint[]; total_analytics?: EndpointStats }> {
   return request('/v1/admin/endpoints')
 }
 

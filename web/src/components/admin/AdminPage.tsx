@@ -48,6 +48,7 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
     metrics,
     users,
     allEndpoints,
+    totalAnalytics,
     organizations,
     retentionHours,
     setRetentionHours,
@@ -374,7 +375,12 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
             )}
 
             {tab === 'endpoints' && (
-              <EndpointsTab endpoints={allEndpoints} usersByID={usersByID} />
+              <EndpointsTab
+                endpoints={allEndpoints}
+                usersByID={usersByID}
+                totalAnalytics={totalAnalytics}
+                metrics={metrics}
+              />
             )}
 
             {tab === 'users' && (

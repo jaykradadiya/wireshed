@@ -5,6 +5,7 @@ import {
   createEndpoint,
   createInvitation,
   EVENT_PAGE_SIZE,
+  getAdminEndpoints,
   getAdminKey,
   getAdminOrganizations,
   listEndpoints,
@@ -213,5 +214,49 @@ describe('api client', () => {
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(path).toBe('/v1/workspaces/ws-1/members/u-2')
     expect(init.method).toBe('DELETE')
+  })
+
+  it('fetches admin endpoints with nested stats and total analytics', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okJSON({
+        endpoints: [
+          {
+            id: 'ep-1',
+            name: 'EP 1',
+            slug: 'ep-1',
+            forward_to: 'http://localhost:8080',
+            is_active: true,
+            created_at: '',
+            stats: {
+              total_events: 10,
+              total_attempts: 12,
+              forwarded: 8,
+              failed: 2,
+              retriggered: 2,
+              success_rate: 80,
+            },
+          },
+        ],
+        total_analytics: {
+          total_events: 10,
+          total_attempts: 12,
+          forwarded: 8,
+          failed: 2,
+          retriggered: 2,
+          success_rate: 80,
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await getAdminEndpoints()
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/v1/admin/endpoints')
+    const headers = new Headers(init.headers)
+    expect(headers.get('X-Admin-Key')).toBe('test-key')
+    expect(res.endpoints).toHaveLength(1)
+    expect(res.endpoints[0].stats?.total_events).toBe(10)
+    expect(res.total_analytics?.total_events).toBe(10)
+    expect(res.total_analytics?.retriggered).toBe(2)
   })
 })

@@ -728,6 +728,7 @@ export default function App() {
             visibility={active.visibility}
             secretKey={active.secret_key}
             slug={active.slug}
+            stats={active.stats}
             sendTestDisabled={endpointsLoading}
             onBridgeEnabledChange={(value) => {
               setBridgeEnabled(value)

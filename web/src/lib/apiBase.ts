@@ -1,4 +1,25 @@
+const API_BASE_STORAGE_KEY = 'wireshed_api_base_url'
+
+export function getCustomApiBase(): string {
+  if (typeof window === 'undefined') return ''
+  return localStorage.getItem(API_BASE_STORAGE_KEY) || ''
+}
+
+export function setCustomApiBase(url: string): void {
+  if (typeof window === 'undefined') return
+  const clean = url.trim().replace(/\/+$/, '')
+  if (!clean) {
+    localStorage.removeItem(API_BASE_STORAGE_KEY)
+  } else {
+    localStorage.setItem(API_BASE_STORAGE_KEY, clean)
+  }
+}
+
 export function apiBase(): string {
+  const custom = getCustomApiBase()
+  if (custom) {
+    return custom
+  }
   const raw = import.meta.env.VITE_API_BASE_URL
   if (typeof raw !== 'string' || !raw.trim()) {
     return ''

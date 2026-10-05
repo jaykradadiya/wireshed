@@ -80,6 +80,11 @@ async function request<T>(path: string, init?: RequestInit, slug?: string): Prom
         throw e
       }
     }
+    if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html')) {
+      throw new Error(
+        `API request to ${path} failed (${res.status}). Server returned HTML instead of JSON. Ensure VITE_API_BASE_URL is set in Cloudflare or configured in Settings.`
+      )
+    }
     throw new Error(text || res.statusText)
   }
   if (res.status === 204) {
@@ -89,7 +94,16 @@ async function request<T>(path: string, init?: RequestInit, slug?: string): Prom
   if (!text) {
     return undefined as T
   }
-  return JSON.parse(text) as T
+  try {
+    return JSON.parse(text) as T
+  } catch (err) {
+    if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html')) {
+      throw new Error(
+        `API endpoint ${path} returned HTML instead of JSON. Frontend is missing VITE_API_BASE_URL or cannot reach the backend API.`
+      )
+    }
+    throw err
+  }
 }
 
 export async function login(email: string, password: string): Promise<{ user: User; token: string }> {

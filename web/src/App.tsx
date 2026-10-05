@@ -20,6 +20,7 @@ import { useWorkspaces } from './hooks/useWorkspaces'
 import { buildEventViews } from './lib/eventViews'
 import { replayDisabledReason } from './lib/forwarding'
 import { useScope } from './lib/ScopeContext'
+import { apiBase } from './lib/apiBase'
 import { claimEndpoints, getEndpointBySlug, getMe, acceptInvitation } from './lib/api'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken, saveEndpointToken } from './lib/auth'
 import { parseInviteHash } from './lib/invite'
@@ -711,10 +712,34 @@ export default function App() {
             </div>
           </div>
         ) : null}
+        {!apiBase() && typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname) ? (
+          <div className="shrink-0 flex items-center justify-between border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <span>
+              Backend API URL is not set for this preview domain. Configure your backend URL to use the dashboard.
+            </span>
+            <Button
+              variant="outline"
+              size="xs"
+              className="ml-2 h-6 text-xs text-amber-900 border-amber-500/40 hover:bg-amber-500/20 dark:text-amber-200"
+              onClick={() => setPanel('settings')}
+            >
+              Set API URL
+            </Button>
+          </div>
+        ) : null}
         {endpointsError ? (
-          <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
-            Failed to load endpoints: {endpointsError.message}. Check Settings (admin key) and that
-            the API is running on :8080.
+          <div className="shrink-0 flex items-center justify-between border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+            <span>
+              Failed to load endpoints: {endpointsError.message}.
+            </span>
+            <Button
+              variant="outline"
+              size="xs"
+              className="ml-2 h-6 text-xs text-destructive border-destructive/40 hover:bg-destructive/20"
+              onClick={() => setPanel('settings')}
+            >
+              Settings
+            </Button>
           </div>
         ) : null}
 

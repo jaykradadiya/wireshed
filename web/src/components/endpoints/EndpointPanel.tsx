@@ -4,6 +4,7 @@ import type { Endpoint, User } from '../../types'
 import { generateUniqueEndpointName } from '../../lib/memorableNames'
 import { formatBackoffPreview } from '../../lib/endpointControls'
 import { getDeviceID } from '../../lib/auth'
+import { getCustomApiBase, setCustomApiBase } from '../../lib/apiBase'
 import { IPRulesEditor } from './IPRulesEditor'
 import { CopyButton } from '../ui/CopyButton'
 import { Button } from '@/components/ui/button'
@@ -143,6 +144,7 @@ export function EndpointPanel({
   const [retryMultiplier, setRetryMultiplier] = useState(String(DEFAULT_RETRY_MULTIPLIER))
   const [strictOrdering, setStrictOrdering] = useState(false)
   const [keyDraft, setKeyDraft] = useState(adminKey)
+  const [apiBaseDraft, setApiBaseDraft] = useState(getCustomApiBase())
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editTab, setEditTab] = useState('general')
@@ -155,6 +157,7 @@ export function EndpointPanel({
     setError(null)
     setBusy(false)
     setKeyDraft(adminKey)
+    setApiBaseDraft(getCustomApiBase())
     setEditTab('general')
     if (mode === 'edit' && endpoint) {
       setName(endpoint.name)
@@ -213,6 +216,7 @@ export function EndpointPanel({
     setError(null)
     if (mode === 'settings') {
       onSaveAdminKey(keyDraft.trim())
+      setCustomApiBase(apiBaseDraft.trim())
       onClose()
       return
     }
@@ -360,6 +364,30 @@ export function EndpointPanel({
                             value={keyDraft}
                             onChange={(e) => setKeyDraft(e.target.value)}
                             placeholder="Optional master admin key"
+                          />
+                        </Field>
+                      </FieldGroup>
+                    </CardContent>
+                  </Card>
+                  <Card size="sm">
+                    <CardHeader>
+                      <CardTitle>API Server URL (Optional)</CardTitle>
+                      <CardDescription>
+                        <span className="typeset typeset-panel">
+                          Backend API host for Cloudflare preview or remote environments (e.g. <code>https://api.wireshed.dev</code>). Leave empty for same-origin.
+                        </span>
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <FieldGroup>
+                        <Field>
+                          <FieldLabel htmlFor="api-base-url">Backend URL</FieldLabel>
+                          <Input
+                            id="api-base-url"
+                            className="font-mono text-xs"
+                            value={apiBaseDraft}
+                            onChange={(e) => setApiBaseDraft(e.target.value)}
+                            placeholder="https://api.example.com"
                           />
                         </Field>
                       </FieldGroup>

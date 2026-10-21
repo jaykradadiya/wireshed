@@ -8,6 +8,7 @@ export type BridgeHandlers = {
 }
 
 const SKIP_FORWARD_HEADERS = new Set([
+  // Hop-by-hop / connection headers
   'host',
   'content-length',
   'connection',
@@ -18,9 +19,30 @@ const SKIP_FORWARD_HEADERS = new Set([
   'te',
   'trailers',
   'upgrade',
+  // Browser-managed headers
   'cookie',
   'origin',
   'referer',
+  // CDN / reverse-proxy headers (not meaningful from browser)
+  'cdn-loop',
+  'cf-connecting-ip',
+  'cf-ipcountry',
+  'cf-ray',
+  'cf-visitor',
+  'true-client-ip',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-request-start',
+  'render-proxy-ttl',
+  'rndr-id',
+  // APM / distributed tracing (injected by infra, not by webhook sender)
+  'newrelic',
+  'traceparent',
+  'tracestate',
+  // Browser client-hint headers (set by browser, not forwardable)
+  'sec-ch-ua',
+  'sec-ch-ua-mobile',
+  'sec-ch-ua-platform',
 ])
 
 function resolveForwardURL(forwardTo: string): string {

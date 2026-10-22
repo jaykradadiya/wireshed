@@ -145,6 +145,7 @@ export function EndpointSwitcher({
           onSelect(ep.id)
           setOpen(false)
         }}
+        title={`${ep.name} (/h/${ep.slug})`}
         className="group flex cursor-pointer items-center justify-between gap-2 overflow-hidden px-2 py-1.5 text-xs font-mono"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
@@ -153,10 +154,10 @@ export function EndpointSwitcher({
           ) : (
             <div className="size-3.5 shrink-0" />
           )}
-          <span className="font-medium text-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
+          <span className="font-medium text-foreground truncate min-w-0">
             {ep.name}
           </span>
-          <span className="text-[10px] text-muted-foreground truncate min-w-0 flex-1">
+          <span className="text-[10px] text-muted-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
             /h/{ep.slug}
           </span>
         </div>
@@ -170,15 +171,16 @@ export function EndpointSwitcher({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex h-8 min-w-0 max-w-xs flex-1 items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono transition-colors hover:bg-accent/50 focus:outline-none focus:ring-1 focus:ring-ring"
+          title={activeEndpoint ? `${activeEndpoint.name} (/h/${activeEndpoint.slug})` : undefined}
+          className="flex h-8 min-w-0 max-w-sm sm:max-w-md flex-1 items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono transition-colors hover:bg-accent/50 focus:outline-none focus:ring-1 focus:ring-ring"
         >
           <div className="flex min-w-0 items-center gap-1.5 truncate">
             {activeEndpoint ? (
               <>
-                <span className="font-semibold text-foreground truncate max-w-[120px]">
+                <span className="font-semibold text-foreground truncate min-w-0">
                   {activeEndpoint.name}
                 </span>
-                <span className="text-[10px] text-muted-foreground truncate max-w-[100px]">
+                <span className="text-[10px] text-muted-foreground truncate shrink-0 max-w-[100px] sm:max-w-[130px]">
                   /h/{activeEndpoint.slug}
                 </span>
                 {activeEndpoint.visibility === 'private' ? (
@@ -193,7 +195,7 @@ export function EndpointSwitcher({
         </button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start" className="w-80 max-w-[calc(100vw-2rem)] overflow-x-hidden p-2 sm:w-96">
+      <DropdownMenuContent align="start" className="w-[360px] max-w-[calc(100vw-2rem)] overflow-x-hidden p-2 sm:w-[460px]">
         <div className="relative mb-2 px-1">
           <SearchIcon className="absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
           <Input

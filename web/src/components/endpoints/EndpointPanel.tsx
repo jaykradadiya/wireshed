@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { RefreshCwIcon } from 'lucide-react'
+import { DownloadIcon, PuzzleIcon, RefreshCwIcon } from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { generateUniqueEndpointName } from '../../lib/memorableNames'
 import { formatBackoffPreview } from '../../lib/endpointControls'
@@ -7,7 +7,10 @@ import { getDeviceID } from '../../lib/auth'
 import { getCustomApiBase, setCustomApiBase } from '../../lib/apiBase'
 import { IPRulesEditor } from './IPRulesEditor'
 import { CopyButton } from '../ui/CopyButton'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useInterceptor } from '../../hooks/useInterceptor'
+import { InterceptorModal } from '../interceptor/InterceptorModal'
 import {
   Card,
   CardContent,
@@ -148,6 +151,8 @@ export function EndpointPanel({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editTab, setEditTab] = useState('general')
+  const { available: interceptorActive } = useInterceptor()
+  const [interceptorModalOpen, setInterceptorModalOpen] = useState(false)
 
   function applyMemorableName() {
     setName(generateUniqueEndpointName(existingNameKeys(endpoints)))
@@ -391,6 +396,47 @@ export function EndpointPanel({
                           />
                         </Field>
                       </FieldGroup>
+                    </CardContent>
+                  </Card>
+                  <Card size="sm">
+                    <CardHeader>
+                      <div className="flex items-center justify-between">
+                        <CardTitle>WireShed Interceptor Extension</CardTitle>
+                        {interceptorActive ? (
+                          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/20 text-[10px] text-emerald-300">
+                            Connected
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/20 text-[10px] text-amber-300">
+                            Not Detected
+                          </Badge>
+                        )}
+                      </div>
+                      <CardDescription>
+                        <span className="typeset typeset-panel">
+                          Bypasses browser CORS limitations and Chrome Private Network Access (PNA) restrictions when forwarding webhooks to localhost.
+                        </span>
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button asChild size="xs" variant="outline" className="gap-1.5">
+                          <a href="/wireshed-interceptor.zip" download="wireshed-interceptor.zip">
+                            <DownloadIcon className="size-3" />
+                            <span>Download .zip</span>
+                          </a>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          className="gap-1.5"
+                          onClick={() => setInterceptorModalOpen(true)}
+                        >
+                          <PuzzleIcon className="size-3 text-sky-500" />
+                          <span>Installation Guide</span>
+                        </Button>
+                      </div>
                     </CardContent>
                   </Card>
                   <Card size="sm">
@@ -882,5 +928,7 @@ export function EndpointPanel({
         )}
       </DialogContent>
     </Dialog>
+    <InterceptorModal open={interceptorModalOpen} onOpenChange={setInterceptorModalOpen} />
+    </>
   )
 }

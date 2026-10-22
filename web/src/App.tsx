@@ -10,6 +10,7 @@ import { AdminPage } from './components/admin/AdminPage'
 import { OrgSettingsModal } from './components/organizations/OrgSettingsModal'
 import { WorkspaceSettingsModal } from './components/workspaces/WorkspaceSettingsModal'
 import { FeedbackModal } from './components/feedback/FeedbackModal'
+import { InterceptorModal } from './components/interceptor/InterceptorModal'
 import { DeadLetterPanel } from './components/endpoints/DeadLetterPanel'
 import { DashboardLayout } from './components/layout/DashboardLayout'
 import { useBridge } from './hooks/useBridge'
@@ -78,6 +79,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [interceptorOpen, setInterceptorOpen] = useState(false)
   const [pendingInvite, setPendingInvite] = useState<string | null>(null)
   const inviteAttemptRef = useRef<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(
@@ -674,6 +676,7 @@ export default function App() {
       onRemoveShared={removeSharedEndpoint}
       onSettings={() => setPanel('settings')}
       onOpenFeedback={() => setFeedbackOpen(true)}
+      onOpenInterceptor={() => setInterceptorOpen(true)}
       onOpenAuth={() => setAuthOpen(true)}
       onOpenAdmin={() => {
         setAdminOpen(true)
@@ -925,6 +928,11 @@ export default function App() {
         onOpenChange={setFeedbackOpen}
         user={user}
         activeEndpointSlug={active?.slug ?? null}
+      />
+
+      <InterceptorModal
+        open={interceptorOpen}
+        onOpenChange={setInterceptorOpen}
       />
     </DashboardLayout>
   )

@@ -1,4 +1,4 @@
-import { MessageSquarePlusIcon, ShieldAlertIcon, UserIcon } from 'lucide-react'
+import { MessageSquarePlusIcon, PuzzleIcon, ShieldAlertIcon, UserIcon } from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,6 +6,7 @@ import { CopyButton } from '../ui/CopyButton'
 import { Separator } from '@/components/ui/separator'
 import { EndpointSwitcher } from './EndpointSwitcher'
 import { ScopeSwitcher } from './ScopeSwitcher'
+import { useInterceptor } from '../../hooks/useInterceptor'
 
 type Props = {
   endpoints: readonly Endpoint[]
@@ -24,6 +25,7 @@ type Props = {
   onRemoveShared?: (id: string) => void
   onSettings: () => void
   onOpenFeedback: () => void
+  onOpenInterceptor?: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
@@ -47,11 +49,14 @@ export function TopBar({
   onRemoveShared,
   onSettings,
   onOpenFeedback,
+  onOpenInterceptor,
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
   onOpenWorkspaceSettings,
 }: Props) {
+  const { available: interceptorActive } = useInterceptor()
+
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
       <div className="shrink-0 text-sm font-semibold tracking-tight text-foreground">WireShed</div>
@@ -105,6 +110,22 @@ export function TopBar({
         <Button type="button" variant="outline" size="sm" onClick={onSettings}>
           Settings
         </Button>
+        {onOpenInterceptor ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onOpenInterceptor}
+            className="gap-1.5 text-xs"
+            title="Download & configure WireShed Interceptor extension"
+          >
+            <PuzzleIcon className="size-3.5 text-sky-500" />
+            <span>Interceptor</span>
+            {interceptorActive ? (
+              <span className="size-1.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" title="Connected" />
+            ) : null}
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="outline"

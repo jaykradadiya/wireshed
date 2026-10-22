@@ -20,6 +20,7 @@ type Props = {
   onRemoveShared?: (id: string) => void
   onSettings: () => void
   onOpenFeedback: () => void
+  onOpenInterceptor?: () => void
   onOpenAuth: () => void
   onOpenAdmin: () => void
   onOpenOrgSettings: () => void
@@ -44,6 +45,7 @@ export function DashboardLayout({
   onRemoveShared,
   onSettings,
   onOpenFeedback,
+  onOpenInterceptor,
   onOpenAuth,
   onOpenAdmin,
   onOpenOrgSettings,
@@ -86,6 +88,7 @@ export function DashboardLayout({
         onRemoveShared={onRemoveShared}
         onSettings={onSettings}
         onOpenFeedback={onOpenFeedback}
+        onOpenInterceptor={onOpenInterceptor}
         onOpenAuth={onOpenAuth}
         onOpenAdmin={onOpenAdmin}
         onOpenOrgSettings={onOpenOrgSettings}

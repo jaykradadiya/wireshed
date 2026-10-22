@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { isInterceptorAvailable, pingInterceptor } from '../lib/interceptor'
 
 export function useInterceptor() {
   const [available, setAvailable] = useState<boolean>(() => isInterceptorAvailable())
+
+  const check = useCallback(async (timeoutMs = 300): Promise<boolean> => {
+    const isAvail = await pingInterceptor(timeoutMs)
+    setAvailable(isAvail)
+    return isAvail
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -26,5 +32,5 @@ export function useInterceptor() {
     }
   }, [available])
 
-  return { available }
+  return { available, check }
 }

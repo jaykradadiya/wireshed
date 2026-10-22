@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckCircle2Icon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { useInterceptor } from '../hooks/useInterceptor'
 
 const DISMISS_KEY = 'wireshed_cors_tip_dismissed'
 
@@ -11,6 +12,7 @@ type Props = {
 
 export function CorsRequirements({ storageKey = DISMISS_KEY }: Props) {
   const [dismissed, setDismissed] = useState(false)
+  const { available: interceptorActive } = useInterceptor()
 
   useEffect(() => {
     setDismissed(localStorage.getItem(storageKey) === '1')
@@ -24,6 +26,18 @@ export function CorsRequirements({ storageKey = DISMISS_KEY }: Props) {
   function showAgain() {
     localStorage.removeItem(storageKey)
     setDismissed(false)
+  }
+
+  if (interceptorActive) {
+    return (
+      <Alert className="mt-2 border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+        <CheckCircle2Icon className="text-emerald-400" />
+        <AlertTitle className="text-emerald-300">WireShed Interceptor active</AlertTitle>
+        <AlertDescription className="text-emerald-200/80">
+          Browser CORS and Private Network Access limitations are bypassed via extension host permissions.
+        </AlertDescription>
+      </Alert>
+    )
   }
 
   if (dismissed) {
@@ -42,10 +56,8 @@ export function CorsRequirements({ storageKey = DISMISS_KEY }: Props) {
       <AlertTitle>Local forwarding tip</AlertTitle>
       <AlertDescription>
         Browser bridge calls <span className="font-mono">forward_to</span> with{' '}
-        <span className="font-mono">fetch()</span>. Your local API must allow origin{' '}
-        <span className="font-mono">http://localhost:5173</span> (CORS). Prefer{' '}
-        <span className="font-mono">http://127.0.0.1:3000/…</span> for your app — not another
-        WireShed URL unless you need chaining.
+        <span className="font-mono">fetch()</span>. Your local API must allow CORS, or install the{' '}
+        <span className="font-semibold text-foreground">WireShed Interceptor</span> extension to bypass CORS automatically.
       </AlertDescription>
       <AlertAction>
         <Button

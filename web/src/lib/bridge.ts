@@ -1,5 +1,6 @@
 import type { AckFrame, BridgeFrame, DispatchFrame } from '../types'
 import { bridgeWSURL } from './apiBase'
+import { isInterceptorAvailable, forwardViaInterceptor } from './interceptor'
 
 export type BridgeHandlers = {
   onDispatch?: (frame: DispatchFrame) => void
@@ -144,6 +145,31 @@ export class BridgeClient {
       }
     }
     const url = resolveForwardURL(frame.forward_to)
+
+    if (isInterceptorAvailable()) {
+      try {
+        const result = await forwardViaInterceptor(
+          url,
+          frame.method || 'POST',
+          frame.headers,
+          frame.raw_body
+        )
+        const ack: AckFrame = {
+          type: 'event:ack',
+          event_id: frame.event_id,
+          status_code: result.status_code,
+          headers: result.headers,
+          body: result.body,
+          duration_ms: result.duration_ms,
+          error: result.error,
+        }
+        this.send(ack)
+        return
+      } catch {
+        // Fallback to in-browser fetch if extension communication failed
+      }
+    }
+
     const hasBody =
       frame.method !== 'GET' &&
       frame.method !== 'HEAD' &&
@@ -181,7 +207,7 @@ export class BridgeClient {
         duration_ms: Math.round(performance.now() - started),
         error:
           message === 'Failed to fetch'
-            ? 'Failed to fetch (CORS or unreachable forward_to — use a local app URL with CORS, or /h/… via the dashboard origin)'
+            ? 'Failed to fetch (CORS or unreachable forward_to — install the WireShed Interceptor extension or enable CORS on your local app)'
             : message,
       }
       this.send(ack)

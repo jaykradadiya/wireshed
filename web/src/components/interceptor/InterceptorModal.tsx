@@ -64,31 +64,31 @@ export function InterceptorModal({ open, onOpenChange }: Props) {
         <div className="space-y-4 py-1 text-sm">
           {/* Status Indicator */}
           {available ? (
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-300">
-              <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+            <div className="flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div className="space-y-0.5 text-xs">
-                <div className="flex items-center gap-2 font-medium text-emerald-300">
+                <div className="flex items-center gap-2 font-medium text-emerald-950 dark:text-emerald-200">
                   <span>Extension Active & Connected</span>
-                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/20 text-[10px] text-emerald-300">
+                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/15 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                     Ready
                   </Badge>
                 </div>
-                <p className="text-emerald-200/80">
-                  Webhooks forwarded to <code className="font-mono text-emerald-100">localhost</code> and private IP networks are routed directly through the extension with zero CORS failures.
+                <p className="text-emerald-800/90 dark:text-emerald-200/80">
+                  Webhooks forwarded to <code className="font-mono font-medium text-emerald-950 dark:text-emerald-100">localhost</code> and private IP networks are routed directly through the extension with zero CORS failures.
                 </p>
               </div>
             </div>
           ) : (
-            <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-300">
-              <AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
+            <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
+              <AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <div className="space-y-0.5 text-xs">
-                <div className="flex items-center gap-2 font-medium text-amber-300">
+                <div className="flex items-center gap-2 font-medium text-amber-950 dark:text-amber-200">
                   <span>Extension Not Detected</span>
-                  <Badge variant="outline" className="border-amber-500/40 bg-amber-500/20 text-[10px] text-amber-300">
+                  <Badge variant="outline" className="border-amber-500/40 bg-amber-500/15 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                     Offline
                   </Badge>
                 </div>
-                <p className="text-amber-200/80">
+                <p className="text-amber-800/90 dark:text-amber-200/80">
                   Follow the steps below to download and load the extension in your browser.
                 </p>
               </div>

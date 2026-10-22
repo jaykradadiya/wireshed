@@ -42,12 +42,12 @@ export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall }: Pr
   if (interceptorActive) {
     return (
       <>
-        <Alert className="mt-2 border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-          <CheckCircle2Icon className="text-emerald-400" />
+        <Alert className="mt-2 border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
+          <CheckCircle2Icon className="text-emerald-600 dark:text-emerald-400" />
           <div className="flex flex-1 items-center justify-between gap-2">
             <div>
-              <AlertTitle className="text-emerald-300">WireShed Interceptor active</AlertTitle>
-              <AlertDescription className="text-emerald-200/80">
+              <AlertTitle className="text-emerald-950 dark:text-emerald-200 font-medium">WireShed Interceptor active</AlertTitle>
+              <AlertDescription className="text-emerald-800/90 dark:text-emerald-200/80">
                 Browser CORS and Private Network Access limitations are bypassed via extension host permissions.
               </AlertDescription>
             </div>
@@ -55,7 +55,7 @@ export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall }: Pr
               type="button"
               variant="ghost"
               size="xs"
-              className="shrink-0 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
+              className="shrink-0 text-emerald-800 hover:bg-emerald-500/20 hover:text-emerald-950 dark:text-emerald-300 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
               onClick={handleOpenInstall}
             >
               Manage

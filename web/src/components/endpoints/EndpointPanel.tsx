@@ -404,11 +404,11 @@ export function EndpointPanel({
                       <div className="flex items-center justify-between">
                         <CardTitle>WireShed Interceptor Extension</CardTitle>
                         {interceptorActive ? (
-                          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/20 text-[10px] text-emerald-300">
+                          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/15 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                             Connected
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/20 text-[10px] text-amber-300">
+                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/15 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                             Not Detected
                           </Badge>
                         )}

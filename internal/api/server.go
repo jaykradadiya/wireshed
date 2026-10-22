@@ -407,10 +407,14 @@ func (s *Server) extractClaims(r *http.Request) *auth.Claims {
 		return nil
 	}
 	authHeader := r.Header.Get("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
+	var token string
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		token = strings.TrimPrefix(authHeader, "Bearer ")
+	} else if qToken := r.URL.Query().Get("auth_token"); qToken != "" {
+		token = qToken
+	} else {
 		return nil
 	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
 	claims, err := s.users.ParseToken(token)
 	if err != nil {
 		return nil
@@ -488,10 +492,16 @@ func (s *Server) canMutateEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
 		return true
 	}
 	token := r.Header.Get(endpointTokenHeaderKey)
+	if token == "" {
+		token = r.URL.Query().Get("token")
+	}
 	if token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(ep.SecretKey)) == 1 {
 		return true
 	}
 	deviceID := r.Header.Get(deviceIDHeaderKey)
+	if deviceID == "" {
+		deviceID = r.URL.Query().Get("device_id")
+	}
 	if ep.UserID == nil && deviceID != "" && ep.DeviceID != "" && deviceID == ep.DeviceID {
 		return true
 	}

@@ -1,3 +1,5 @@
+import { getAuthToken, getDeviceID } from './auth'
+
 const API_BASE_STORAGE_KEY = 'wireshed_api_base_url'
 
 export function getCustomApiBase(): string {
@@ -38,6 +40,14 @@ export function apiURL(path: string): string {
 
 export function bridgeWSURL(slug: string, token: string): string {
   const qs = new URLSearchParams({ slug, token })
+  const authToken = getAuthToken()
+  if (authToken) {
+    qs.set('auth_token', authToken)
+  }
+  const deviceID = getDeviceID()
+  if (deviceID) {
+    qs.set('device_id', deviceID)
+  }
   const path = `/v1/bridge?${qs.toString()}`
   const base = apiBase()
   if (!base) {

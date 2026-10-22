@@ -288,9 +288,10 @@ export function EndpointPanel({
       : 'Ctrl'
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
         if (!open) onClose()
       }}
     >

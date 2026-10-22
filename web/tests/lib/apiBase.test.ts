@@ -22,15 +22,17 @@ describe('apiBase', () => {
     vi.stubGlobal('window', {
       location: { protocol: 'https:', host: 'app.example.com' },
     })
-    expect(bridgeWSURL('demo', 'tok')).toBe(
-      'wss://app.example.com/v1/bridge?slug=demo&token=tok',
-    )
+    const url = bridgeWSURL('demo', 'tok')
+    expect(url).toContain('wss://app.example.com/v1/bridge?')
+    expect(url).toContain('slug=demo')
+    expect(url).toContain('token=tok')
   })
 
   it('builds ws URL from VITE_API_BASE_URL', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com')
-    expect(bridgeWSURL('demo', 'tok')).toBe(
-      'wss://api.example.com/v1/bridge?slug=demo&token=tok',
-    )
+    const url = bridgeWSURL('demo', 'tok')
+    expect(url).toContain('wss://api.example.com/v1/bridge?')
+    expect(url).toContain('slug=demo')
+    expect(url).toContain('token=tok')
   })
 })

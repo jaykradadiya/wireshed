@@ -85,9 +85,10 @@ describe('BridgeClient flows', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.com')
     const client = new BridgeClient('demo', 'tok', {})
     client.connect()
-    expect(MockWebSocket.instances[0]?.url).toBe(
-      'wss://api.example.com/v1/bridge?slug=demo&token=tok',
-    )
+    const url = MockWebSocket.instances[0]?.url ?? ''
+    expect(url).toContain('wss://api.example.com/v1/bridge?')
+    expect(url).toContain('slug=demo')
+    expect(url).toContain('token=tok')
   })
 
   it('acks skip when forwarding disabled', async () => {

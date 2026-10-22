@@ -3,8 +3,18 @@ import { getAuthToken, getDeviceID } from './auth'
 const API_BASE_STORAGE_KEY = 'wireshed_api_base_url'
 
 export function getCustomApiBase(): string {
-  if (typeof window === 'undefined') return ''
-  return localStorage.getItem(API_BASE_STORAGE_KEY) || ''
+  try {
+    const storage =
+      typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage
+        : typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function'
+          ? window.localStorage
+          : null
+    if (!storage) return ''
+    return storage.getItem(API_BASE_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
 }
 
 export function setCustomApiBase(url: string): void {

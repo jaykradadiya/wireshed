@@ -127,12 +127,12 @@ export function useEvents(slug: string | null) {
   }
 
   async function replay(id: string) {
-    await replayEvent(id)
+    await replayEvent(id, slug ?? undefined)
     await mutate()
   }
 
   async function remove(id: string) {
-    await deleteEvent(id)
+    await deleteEvent(id, slug ?? undefined)
     await mutate(
       (current) => (current ? current.filter((ev) => ev.id !== id) : current),
       false,

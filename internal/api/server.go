@@ -2120,10 +2120,6 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid bridge credentials")
 		return
 	}
-	if ep.Visibility == endpoint.VisibilityPrivate && !s.canAccessEndpoint(r, ep) {
-		writeError(w, http.StatusForbidden, "private endpoint requires authentication")
-		return
-	}
 	s.hub.ServeWS(w, r, ep.Slug, ep.ForwardTo)
 }
 

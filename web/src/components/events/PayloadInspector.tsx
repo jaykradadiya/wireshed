@@ -736,20 +736,23 @@ function PayloadInspectorBody({
             <h3 className="mb-2 text-xs font-semibold">Forwarding trace</h3>
             {item.timeline.length ? (
               <ol className="space-y-2">
-                {item.timeline.map((entry) => (
-                  <li key={entry.id} className="border-l-2 border-primary/30 pl-2.5">
-                    <div className="flex flex-wrap justify-between gap-x-3 text-[11px]">
-                      <span className="font-semibold">{entry.type.replaceAll('_', ' ')}</span>
-                      <time className="text-muted-foreground">{new Date(entry.created_at).toLocaleString()}</time>
-                    </div>
-                    {entry.message ? <p className="mt-0.5 text-[11px] text-muted-foreground">{entry.message}</p> : null}
-                    {typeof entry.metadata.status_code === 'number' || typeof entry.metadata.duration_ms === 'number' || typeof entry.metadata.error === 'string' ? (
-                      <p className="mt-0.5 break-words font-mono text-[10px] text-muted-foreground">
-                        {[entry.metadata.status_code != null && `status ${entry.metadata.status_code}`, entry.metadata.duration_ms != null && `${entry.metadata.duration_ms}ms`, entry.metadata.error].filter(Boolean).join(' · ')}
-                      </p>
-                    ) : null}
-                  </li>
-                ))}
+                {item.timeline.map((entry) => {
+                  const metadata = entry.metadata ?? {}
+                  return (
+                    <li key={entry.id} className="border-l-2 border-primary/30 pl-2.5">
+                      <div className="flex flex-wrap justify-between gap-x-3 text-[11px]">
+                        <span className="font-semibold">{entry.type.replaceAll('_', ' ')}</span>
+                        <time className="text-muted-foreground">{new Date(entry.created_at).toLocaleString()}</time>
+                      </div>
+                      {entry.message ? <p className="mt-0.5 text-[11px] text-muted-foreground">{entry.message}</p> : null}
+                      {typeof metadata.status_code === 'number' || typeof metadata.duration_ms === 'number' || typeof metadata.error === 'string' ? (
+                        <p className="mt-0.5 break-words font-mono text-[10px] text-muted-foreground">
+                          {[metadata.status_code != null && `status ${metadata.status_code}`, metadata.duration_ms != null && `${metadata.duration_ms}ms`, metadata.error].filter(Boolean).join(' · ')}
+                        </p>
+                      ) : null}
+                    </li>
+                  )
+                })}
               </ol>
             ) : <p className="text-[11px] text-muted-foreground">No forwarding trace recorded yet.</p>}
           </section>

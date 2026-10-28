@@ -117,7 +117,7 @@ export interface EventTimelineEntry {
   event_id: string
   type: string
   message?: string
-  metadata: Record<string, unknown>
+  metadata: Record<string, unknown> | null
   created_at: string
 }
 

@@ -157,26 +157,9 @@ export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings, onOpenW
             <>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <div className="flex items-center justify-between px-2 py-1.5">
-                  <DropdownMenuLabel className="p-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Workspace
-                  </DropdownMenuLabel>
-                  {canManageOrg ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setOpen(false)
-                        setCreateWorkspaceOpen(true)
-                      }}
-                      className="flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                    >
-                      <PlusIcon className="size-3" />
-                      <span>New</span>
-                    </button>
-                  ) : null}
-                </div>
+                <DropdownMenuLabel className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Workspace
+                </DropdownMenuLabel>
                 {workspaces.map((ws) => (
                   <DropdownMenuItem
                     key={ws.id}

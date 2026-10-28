@@ -36,7 +36,15 @@ export function KeyValueTable({ title, rows, trailing, emptyText = 'No data.' }:
                 {row.label}
               </dt>
               <dd className="m-0 min-w-0 break-all font-mono text-xs text-foreground">{row.value}</dd>
-              {row.copyValue ? <CopyButton value={row.copyValue} label="Copy" /> : <span />}
+              {row.copyValue ? (
+                <CopyButton
+                  value={row.copyValue}
+                  label="Copy"
+                  title={`Copy ${row.label}`}
+                />
+              ) : (
+                <span />
+              )}
             </div>
           ))}
         </dl>

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { DownloadIcon, PuzzleIcon, RefreshCwIcon } from 'lucide-react'
+import { DownloadIcon, KeyRoundIcon, PuzzleIcon, RefreshCwIcon, ShieldCheckIcon, TerminalIcon } from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { generateUniqueEndpointName } from '../../lib/memorableNames'
 import { formatBackoffPreview } from '../../lib/endpointControls'
@@ -289,30 +289,35 @@ export function EndpointPanel({
       }}
     >
       <DialogContent
-        className="flex w-full flex-col gap-0 overflow-visible p-0 sm:max-w-lg"
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl rounded-2xl border-border/80 shadow-2xl backdrop-blur-xl bg-card/95"
         showCloseButton
       >
-        <DialogHeader className="border-b border-border px-4 py-4 text-left">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="border-b border-border/70 px-6 py-5 text-left shrink-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary ring-1 ring-primary/20">
+              {mode === 'new' ? 'New Endpoint' : mode === 'edit' ? 'Endpoint Settings' : 'Configuration'}
+            </span>
+          </div>
+          <DialogTitle className="text-xl font-bold tracking-tight text-foreground">{title}</DialogTitle>
           <DialogDescription asChild>
-            <div className="typeset typeset-panel">{description}</div>
+            <div className="typeset typeset-panel text-xs text-muted-foreground leading-relaxed pt-1">{description}</div>
           </DialogDescription>
         </DialogHeader>
 
         {loading && mode === 'edit' ? (
-          <div className="flex flex-col gap-4 p-4">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-40 w-full" />
-            <Skeleton className="h-24 w-full" />
+          <div className="flex flex-col gap-4 p-6 min-h-[420px]">
+            <Skeleton className="h-8 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         ) : (
           <form
             id={formId}
             ref={formRef}
             onSubmit={(e) => void handleSubmit(e)}
-            className="flex flex-col"
+            className="flex flex-col flex-1 overflow-hidden"
           >
-            <div className="flex flex-col gap-4 px-4 py-4">
+            <div className="flex flex-col gap-4 px-6 py-5 min-h-[420px] max-h-[62vh] overflow-y-auto">
               {mode === 'settings' ? (
                 <>
                   <Card size="sm">
@@ -546,11 +551,10 @@ export function EndpointPanel({
                 <Tabs
                   value={editTab}
                   onValueChange={setEditTab}
-                  className="flex flex-col gap-3"
+                  className="flex flex-col gap-4"
                 >
                   <TabsList
-                    variant="line"
-                    className="flex h-auto w-full flex-wrap justify-start gap-1 border-b border-border pb-1"
+                    className="grid h-10 w-full grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1 sm:grid-cols-6"
                   >
                     <TabsTrigger value="general" className="text-xs">
                       General
@@ -581,21 +585,24 @@ export function EndpointPanel({
                           className="font-mono"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
+                          placeholder="e.g. stripe-production"
                           required
-                          autoFocus
                         />
                       </Field>
                       <Field>
                         <FieldLabel htmlFor="ep-slug">Slug</FieldLabel>
-                        <Input
-                          id="ep-slug"
-                          className="font-mono"
-                          value={slug}
-                          disabled
-                          readOnly
-                        />
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="ep-slug"
+                            className="font-mono bg-muted/30"
+                            value={slug}
+                            disabled
+                            readOnly
+                          />
+                          {slug ? <CopyButton value={slug} size="icon-sm" /> : null}
+                        </div>
                         <FieldDescription>
-                          Fixed path segment for /h/…
+                          Fixed public ingestion path segment: <code className="font-mono text-foreground font-medium">/h/{slug}</code>
                         </FieldDescription>
                       </Field>
                       <Field orientation="horizontal">
@@ -605,7 +612,8 @@ export function EndpointPanel({
                           onCheckedChange={setIsActive}
                         />
                         <FieldContent>
-                          <FieldLabel htmlFor="ep-active">Active</FieldLabel>
+                          <FieldLabel htmlFor="ep-active">Active Ingestion</FieldLabel>
+                          <FieldDescription>Accept and record incoming webhook deliveries</FieldDescription>
                         </FieldContent>
                       </Field>
                     </FieldGroup>
@@ -646,7 +654,7 @@ export function EndpointPanel({
                         </Select>
                       </Field>
                       <Field>
-                        <FieldLabel htmlFor="ep-forward">Forward to</FieldLabel>
+                        <FieldLabel htmlFor="ep-forward">Forward to destination URL</FieldLabel>
                         <Input
                           id="ep-forward"
                           className="font-mono"
@@ -659,7 +667,7 @@ export function EndpointPanel({
 
                     <FieldGroup>
                       <Field>
-                        <FieldLabel htmlFor="ep-visibility">Visibility</FieldLabel>
+                        <FieldLabel htmlFor="ep-visibility">Visibility & Privacy</FieldLabel>
                         <Select
                           value={!user ? 'public' : visibility}
                           onValueChange={(val) => {
@@ -671,34 +679,63 @@ export function EndpointPanel({
                             <SelectValue placeholder="Visibility" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="public">Public — anyone with the link</SelectItem>
+                            <SelectItem value="public">Public — accessible with URL</SelectItem>
                             <SelectItem value="private" disabled={!user}>
-                              Private — you, your org, or secret
+                              Private — requires account or workspace token
                             </SelectItem>
                           </SelectContent>
                         </Select>
                         <FieldDescription>
                           {!user
                             ? 'Sign in to create private endpoints. Unsigned creates are always public.'
-                            : 'Who can open this in WireShed. Senders can always POST to the webhook URL.'}
+                            : 'Controls dashboard access in WireShed. Webhook senders can always dispatch payloads to the ingest URL.'}
                         </FieldDescription>
                       </Field>
                     </FieldGroup>
                   </TabsContent>
 
-                  <TabsContent value="bridge" className="mt-0 space-y-3">
-                    <FieldGroup>
+                  <TabsContent value="bridge" className="mt-0 space-y-4">
+                    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3.5 shadow-xs">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                        <KeyRoundIcon className="size-4 text-primary" />
+                        <span>Client Bridge Secret</span>
+                      </div>
                       <Field>
-                        <FieldLabel htmlFor="ep-token">Bridge secret</FieldLabel>
-                        <Input
-                          id="ep-token"
-                          className="font-mono"
-                          value={token}
-                          onChange={(e) => setToken(e.target.value)}
-                          placeholder="Paste if missing on this browser"
-                        />
+                        <FieldLabel htmlFor="ep-token" className="text-xs">Authentication Token</FieldLabel>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="ep-token"
+                            className="font-mono text-xs bg-background"
+                            value={token}
+                            onChange={(e) => setToken(e.target.value)}
+                            placeholder="ws_sec_…"
+                          />
+                          {token ? <CopyButton value={token} size="icon-sm" /> : null}
+                        </div>
+                        <FieldDescription className="text-[11px] leading-relaxed">
+                          Used by the WireShed CLI and WebSocket client daemon to authenticate local tunnel forward streams.
+                        </FieldDescription>
                       </Field>
-                    </FieldGroup>
+                    </div>
+
+                    <div className="rounded-2xl border border-border/80 bg-card/60 p-4 space-y-2.5 shadow-xs">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                        <TerminalIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>CLI Quick Forward Command</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Forward webhook events directly into your local development terminal:
+                      </p>
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/80 p-2.5 font-mono text-[11px] text-foreground">
+                        <code className="truncate">wireshed listen --slug {slug} --to 3000</code>
+                        <CopyButton value={`wireshed listen --slug ${slug} --to 3000`} size="icon-xs" />
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/20 p-3 text-[11px] text-muted-foreground leading-relaxed">
+                      <ShieldCheckIcon className="size-4 text-primary shrink-0 mt-0.5" />
+                      <span>Keep this token confidential. Anyone with this secret can open a live bridge socket to inspect payload streams for this endpoint.</span>
+                    </div>
                   </TabsContent>
 
                   <TabsContent value="availability" className="mt-0 space-y-3">
@@ -865,33 +902,35 @@ export function EndpointPanel({
               {error ? <p className="m-0 text-xs text-destructive">{error}</p> : null}
             </div>
 
-            <DialogFooter className="flex-col gap-3 border-t border-border px-4 py-3 sm:flex-col">
-              <div className="flex w-full gap-2">
-                <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
+            <DialogFooter className="flex-col gap-3.5 border-t border-border/70 bg-muted/20 px-6 py-4 rounded-b-2xl sm:flex-col shrink-0">
+              <div className="flex w-full gap-2.5">
+                <Button type="button" variant="outline" className="flex-1 h-9 rounded-xl font-medium cursor-pointer active:scale-[0.98] transition-all text-xs" onClick={onClose}>
                   Cancel
                 </Button>
-                <Button type="submit" className="flex-1" disabled={busy}>
+                <Button type="submit" className="flex-1 h-9 rounded-xl font-medium shadow-xs cursor-pointer active:scale-[0.98] transition-all text-xs" disabled={busy}>
                   {busy
                     ? 'Saving…'
                     : mode === 'edit'
-                      ? 'Save'
+                      ? 'Save Changes'
                       : mode === 'new'
-                        ? 'Create'
+                        ? 'Create Endpoint'
                         : 'Save'}
                 </Button>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Kbd>Esc</Kbd>
-                  <span>close</span>
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <KbdGroup>
-                    <Kbd>{modKey}</Kbd>
-                    <Kbd>Enter</Kbd>
-                  </KbdGroup>
-                  <span>save</span>
-                </span>
+              <div className="flex flex-wrap items-center justify-between text-[11px] text-muted-foreground pt-0.5">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">Esc</Kbd>
+                    <span>close</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KbdGroup>
+                      <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">{modKey}</Kbd>
+                      <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">Enter</Kbd>
+                    </KbdGroup>
+                    <span>save changes</span>
+                  </span>
+                </div>
               </div>
             </DialogFooter>
           </form>

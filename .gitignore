@@ -5,3 +5,4 @@ web/dist/
 .env
 *.exe
 .DS_Store
+.agents/

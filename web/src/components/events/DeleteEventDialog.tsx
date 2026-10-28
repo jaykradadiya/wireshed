@@ -1,3 +1,4 @@
+import { Trash2Icon } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -6,6 +7,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
@@ -27,15 +29,36 @@ export function DeleteEventDialog({
   const short = eventId.length > 8 ? eventId.slice(-8) : eventId
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete message?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Delete message {short}? This cannot be undone.
+          <AlertDialogMedia className="bg-destructive/10 text-destructive ring-1 ring-destructive/20 size-11 rounded-xl">
+            <Trash2Icon className="size-5" aria-hidden="true" />
+          </AlertDialogMedia>
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-destructive ring-1 ring-destructive/20">
+                Purge Message
+              </span>
+            </div>
+            <AlertDialogTitle className="text-lg">Delete webhook message?</AlertDialogTitle>
+          </div>
+          <AlertDialogDescription className="text-xs leading-relaxed pt-1 space-y-2">
+            <p>
+              Are you sure you want to permanently delete event payload{' '}
+              <code className="rounded-md bg-muted/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground font-medium border border-border/60">
+                #{short}
+              </code>
+              ?
+            </p>
+            <p className="text-muted-foreground/90">
+              This will remove the recorded HTTP request headers, query parameters, body payload, and delivery logs from your endpoint stream.
+            </p>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+        <AlertDialogFooter className="pt-2">
+          <AlertDialogCancel disabled={busy} className="cursor-pointer">
+            Cancel
+          </AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={busy}
@@ -43,8 +66,9 @@ export function DeleteEventDialog({
               e.preventDefault()
               onConfirm()
             }}
+            className="cursor-pointer shadow-xs"
           >
-            {busy ? 'Deleting…' : 'Delete'}
+            {busy ? 'Deleting…' : 'Delete Message'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

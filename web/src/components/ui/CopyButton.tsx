@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 type Props = {
   value: string
@@ -51,19 +52,23 @@ export function CopyButton({
       variant="outline"
       size={size}
       title={title}
-      className={className}
+      aria-label={title || (copied ? copiedLabel : label)}
+      className={cn(
+        'cursor-pointer transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring',
+        className,
+      )}
       onClick={() => {
         void handleCopy()
       }}
     >
       {showIcon ? (
         copied ? (
-          <CheckIcon className="size-3 text-emerald-600" />
+          <CheckIcon className="size-3 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
         ) : (
-          <CopyIcon className="size-3 text-muted-foreground" />
+          <CopyIcon className="size-3 text-muted-foreground" aria-hidden="true" />
         )
       ) : null}
-      <span>{copied ? copiedLabel : label}</span>
+      {size?.startsWith('icon') ? null : <span>{copied ? copiedLabel : label}</span>}
     </Button>
   )
 }

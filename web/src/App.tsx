@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { WebhookIcon } from 'lucide-react'
+import { PlusIcon, WebhookIcon } from 'lucide-react'
 import { DeleteEventDialog } from './components/events/DeleteEventDialog'
 import { LiveEventView } from './components/events/LiveEventView'
 import { DeleteEndpointDialog } from './components/endpoints/DeleteEndpointDialog'
@@ -35,14 +35,6 @@ import {
   saveToken,
 } from './lib/prefs'
 import { Button } from './components/ui/button'
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from './components/ui/empty'
 import { SecretToast } from './components/ui/SecretToast'
 import { Skeleton } from './components/ui/skeleton'
 import type { Endpoint, UpdatedFrame, User } from './types'
@@ -50,7 +42,7 @@ import type { Endpoint, UpdatedFrame, User } from './types'
 type PanelMode = 'edit' | 'new' | 'settings' | null
 
 export default function App() {
-  const { organizationId, setOrganizationId, workspaceId } = useScope()
+  const { organizationId, setOrganizationId, workspaceId, setWorkspaceId } = useScope()
   const {
     endpoints,
     create,
@@ -794,29 +786,50 @@ export default function App() {
           {isMutable ? <DeadLetterPanel slug={active.slug} /> : null}
           </>
         ) : endpointsLoading ? (
-          <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-4 py-3">
-            <Skeleton className="h-3 w-16" />
-            <Skeleton className="h-5 w-2/3 max-w-md" />
-            <Skeleton className="h-3 w-1/2 max-w-sm" />
+          <div className="p-3 sm:p-4 border-b border-border/50 bg-background/50">
+            <div className="rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs">
+              <div className="flex flex-col gap-2 rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4">
+                <Skeleton className="h-3 w-20 rounded-full" />
+                <Skeleton className="h-5 w-2/3 max-w-md rounded-md" />
+                <Skeleton className="h-3 w-1/2 max-w-sm rounded-md" />
+              </div>
+            </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 items-center justify-center border-b border-border bg-card p-6">
-            <Empty className="border border-dashed">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <WebhookIcon />
-                </EmptyMedia>
-                <EmptyTitle>No endpoints yet</EmptyTitle>
-                <EmptyDescription>
-                  Create a webhook endpoint to start ingesting events and forwarding to localhost.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button type="button" onClick={() => setPanel('new')}>
-                  New endpoint
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6 bg-background/30 backdrop-blur-xs">
+            <div className="max-w-md w-full rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs">
+              <div className="flex flex-col items-center text-center rounded-[calc(1rem-2px)] border border-border/40 bg-card p-8 space-y-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+                <div className="relative flex size-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 shadow-[0_0_30px_rgba(16,185,129,0.18)] ring-1 ring-emerald-500/20 dark:text-emerald-400">
+                  <WebhookIcon className="size-7" aria-hidden="true" />
+                  <span className="absolute -top-0.5 -right-0.5 flex size-3" aria-hidden="true">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex size-3 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-400">
+                    Standby Matrix
+                  </span>
+                  <h3 className="text-lg font-bold tracking-tight text-foreground">
+                    No Endpoints Deployed
+                  </h3>
+                  <p className="text-xs text-muted-foreground max-w-xs leading-relaxed">
+                    Deploy a local webhook relay endpoint to stream real-time payload frames and test localhost listeners.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="default"
+                  onClick={() => setPanel('new')}
+                  className="group relative h-9 gap-2.5 rounded-full pl-4 pr-2 text-xs font-medium cursor-pointer shadow-sm transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] bg-emerald-600 hover:bg-emerald-500 text-white focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <span>Deploy First Endpoint</span>
+                  <div className="flex size-5.5 items-center justify-center rounded-full bg-white/20 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:rotate-90">
+                    <PlusIcon className="size-3 text-white" aria-hidden="true" />
+                  </div>
                 </Button>
-              </EmptyContent>
-            </Empty>
+              </div>
+            </div>
           </div>
         )}
 
@@ -932,6 +945,19 @@ export default function App() {
           organizationId={orgIdForSettings}
           currentUserId={user?.id ?? null}
           onClose={() => setWorkspaceSettingsOpen(false)}
+          onOpenOrgSettings={() => {
+            setWorkspaceSettingsOpen(false)
+            setOrgSettingsOpen(true)
+          }}
+          onWorkspaceDeleted={() => {
+            setWorkspaceSettingsOpen(false)
+            const fallback = workspaces.find((w) => w.id !== workspaceId)
+            if (fallback) {
+              setWorkspaceId(fallback.id)
+            } else {
+              setWorkspaceId(null)
+            }
+          }}
         />
       ) : null}
 

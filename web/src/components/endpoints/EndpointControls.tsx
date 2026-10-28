@@ -1,5 +1,7 @@
+import { GlobeIcon, LockIcon, SendIcon } from 'lucide-react'
 import type { EndpointStats } from '../../types'
 import { CorsRequirements } from '../CorsRequirements'
+import { CopyButton } from '../ui/CopyButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,125 +50,181 @@ export function EndpointControls({
   const hasForwardTo = Boolean(forwardTo.trim())
 
   return (
-    <div className="shrink-0 border-b border-border bg-card px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Endpoint
-            </span>
-            <Badge
-              variant={visibility === 'private' ? 'destructive' : 'outline'}
-              className="text-[10px] uppercase h-4 px-1 font-mono"
-            >
-              {visibility === 'private'
-                ? '🔒 Private'
-                : isMutable
-                  ? '🌐 Public'
-                  : '🌐 Public (View Only)'}
-            </Badge>
-          </div>
-          <div className="mt-1 flex min-w-0 items-center gap-2">
-            <code className="truncate font-mono text-sm text-emerald-700">{publicUrl}</code>
-          </div>
-          <div className="mt-1 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-            <span className="shrink-0 uppercase tracking-wide">Forward to</span>
-            <code className="truncate font-mono text-xs text-foreground">
-              {forwardTo.trim() || 'not set — open Edit'}
-            </code>
-          </div>
-        </div>
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          {hasForwardTo ? (
-            connected ? (
-              <Badge className="border-transparent bg-emerald-600 font-mono text-white">
-                Bridge connected
+    <div className="shrink-0 border-b border-border/50 bg-background/50 px-3 py-2 backdrop-blur-md">
+      {/* Compact Double-Bezel Command Strip */}
+      <div className="rounded-xl border border-border/70 bg-card/60 p-1 shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border">
+        <div className="rounded-[calc(0.75rem-1px)] border border-border/40 bg-card px-3 py-2 space-y-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+          {/* Row 1: Target Ingress, Routing, Bridge Status & Telemetry */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+            {/* Left: Endpoint URL Chip + Routing */}
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Badge
+                variant="outline"
+                className={
+                  visibility === 'private'
+                    ? 'h-5 gap-1 rounded-full border-rose-500/30 bg-rose-500/10 px-2 font-mono text-[9px] uppercase tracking-wider text-rose-700 dark:text-rose-400'
+                    : isMutable
+                      ? 'h-5 gap-1 rounded-full border-emerald-500/30 bg-emerald-500/10 px-2 font-mono text-[9px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400'
+                      : 'h-5 gap-1 rounded-full border-sky-500/30 bg-sky-500/10 px-2 font-mono text-[9px] uppercase tracking-wider text-sky-700 dark:text-sky-400'
+                }
+              >
+                {visibility === 'private' ? (
+                  <>
+                    <LockIcon className="size-2.5" aria-hidden="true" />
+                    <span>Private</span>
+                  </>
+                ) : (
+                  <>
+                    <GlobeIcon className="size-2.5" aria-hidden="true" />
+                    <span>Public</span>
+                  </>
+                )}
               </Badge>
-            ) : (
-              <Badge variant="destructive" className="font-mono">
-                Bridge disconnected
-              </Badge>
-            )
-          ) : null}
 
-          {stats ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-              <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
-                Events: <strong className="text-foreground">{stats.total_events}</strong>
-              </span>
-              <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
-                Attempts: <strong className="text-foreground">{stats.total_attempts}</strong>
-              </span>
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-600 dark:text-emerald-400">
-                Forwarded: <strong>{stats.forwarded}</strong>
-              </span>
-              {stats.failed > 0 ? (
-                <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-600 dark:text-rose-400">
-                  Failed: <strong>{stats.failed}</strong>
-                </span>
-              ) : null}
-              {stats.retriggered > 0 ? (
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 dark:text-amber-400">
-                  Retriggers: <strong>{stats.retriggered}</strong>
-                </span>
+              <div className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2 py-0.5 shadow-2xs">
+                <code className="truncate font-mono text-xs font-semibold tracking-tight text-emerald-700 dark:text-emerald-400 selection:bg-emerald-500/20">
+                  {publicUrl}
+                </code>
+                <CopyButton
+                  value={publicUrl}
+                  size="icon-xs"
+                  title="Copy webhook URL"
+                  className="size-5 shrink-0 rounded-md border-0 bg-transparent text-emerald-700 hover:bg-emerald-500/15 hover:text-emerald-900 dark:text-emerald-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
+                />
+              </div>
+
+              <div className="hidden md:flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
+                <span className="text-muted-foreground/40 font-mono">→</span>
+                <span className="font-mono text-[10px] uppercase text-muted-foreground/70 shrink-0">Forward to</span>
+                <code className="truncate rounded border border-border/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  {forwardTo.trim() || 'not configured — click Edit above'}
+                </code>
+              </div>
+            </div>
+
+            {/* Right: Bridge Status & Telemetry Counters */}
+            <div className="flex shrink-0 items-center gap-2">
+              {/* Bridge Connection status pill */}
+              {hasForwardTo ? (
+                connected ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <span className="relative flex size-1.5 shrink-0 items-center justify-center" aria-hidden="true">
+                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                    </span>
+                    <span>Online</span>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-700 dark:text-rose-400">
+                    <span className="size-1.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" />
+                    <span>Offline</span>
+                  </div>
+                )
+              ) : (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-muted-foreground/50 shrink-0" />
+                  <span>Idle</span>
+                </div>
+              )}
+
+              {/* Stats badges cluster */}
+              {stats ? (
+                <div className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
+                  <div className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-1.5 py-0.5 text-muted-foreground">
+                    <span className="opacity-70">Events</span>
+                    <strong className="font-semibold text-foreground">{stats.total_events}</strong>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400">
+                    <span className="opacity-70">OK</span>
+                    <strong className="font-semibold">{stats.forwarded}</strong>
+                  </div>
+                  {stats.failed > 0 ? (
+                    <div className="flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-rose-700 dark:text-rose-400">
+                      <span className="opacity-70">Fail</span>
+                      <strong className="font-semibold">{stats.failed}</strong>
+                    </div>
+                  ) : null}
+                  {stats.retriggered > 0 ? (
+                    <div className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-700 dark:text-amber-400">
+                      <span className="opacity-70">Retry</span>
+                      <strong className="font-semibold">{stats.retriggered}</strong>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
             </div>
+          </div>
+
+          {/* Row 2: Switches, Extension Helper & Send Test Action */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border/30 pt-1.5">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+              <div className="flex items-center gap-1.5">
+                <Switch
+                  id="bridge-enabled"
+                  size="sm"
+                  checked={bridgeEnabled}
+                  onCheckedChange={onBridgeEnabledChange}
+                  className="cursor-pointer scale-85 origin-left"
+                />
+                <Label htmlFor="bridge-enabled" className="text-xs font-normal cursor-pointer select-none text-muted-foreground hover:text-foreground">
+                  Keep bridge open
+                </Label>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Switch
+                  id="forwarding-enabled"
+                  size="sm"
+                  checked={forwarding}
+                  onCheckedChange={onForwardingChange}
+                  className="cursor-pointer scale-85 origin-left"
+                />
+                <Label htmlFor="forwarding-enabled" className="text-xs font-normal cursor-pointer select-none text-muted-foreground hover:text-foreground">
+                  Local Forwarding
+                </Label>
+              </div>
+
+              {forwarding ? (
+                <CorsRequirements compact />
+              ) : null}
+            </div>
+
+            {/* Compact Send Test CTA */}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={sendTestDisabled}
+              onClick={onSendTest}
+              className="group h-6.5 gap-1.5 rounded-full pl-2.5 pr-1.5 text-xs font-medium cursor-pointer shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.98]"
+            >
+              <span>Send test</span>
+              <div className="flex size-4 items-center justify-center rounded-full bg-muted transition-transform duration-200 group-hover:translate-x-0.5">
+                <SendIcon className="size-2 text-foreground/80" aria-hidden="true" />
+              </div>
+            </Button>
+          </div>
+
+          {/* Feedback & Alert Messages */}
+          {actionMessage ? (
+            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400" role="status">
+              {actionMessage}
+            </p>
+          ) : null}
+          {actionError ? (
+            <p className="text-[11px] font-medium text-destructive" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+          {!hasBridgeToken ? (
+            <Alert variant="destructive" className="py-1 px-2 text-xs">
+              <AlertDescription className="text-xs">
+                Bridge secret missing — open Edit and paste the secret from create.
+              </AlertDescription>
+            </Alert>
           ) : null}
         </div>
       </div>
-
-      {!hasBridgeToken ? (
-        <Alert variant="destructive" className="mt-2">
-          <AlertDescription>
-            Bridge secret missing — open Edit and paste the secret from create, or create a new endpoint.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-2">
-          <Switch
-            id="bridge-enabled"
-            size="sm"
-            checked={bridgeEnabled}
-            onCheckedChange={onBridgeEnabledChange}
-          />
-          <Label htmlFor="bridge-enabled" className="text-xs font-normal">
-            Keep bridge socket open
-          </Label>
-        </div>
-        <div className="flex items-center gap-2">
-          <Switch
-            id="forwarding-enabled"
-            size="sm"
-            checked={forwarding}
-            onCheckedChange={onForwardingChange}
-          />
-          <Label htmlFor="forwarding-enabled" className="text-xs font-normal">
-            Enable Local Forwarding
-          </Label>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={sendTestDisabled}
-          onClick={onSendTest}
-        >
-          Send test event
-        </Button>
-      </div>
-
-      {forwarding ? (
-        <div className="mt-3">
-          <CorsRequirements />
-        </div>
-      ) : null}
-
-      {actionMessage ? (
-        <p className="mt-2 text-xs text-muted-foreground">{actionMessage}</p>
-      ) : null}
-      {actionError ? <p className="mt-2 text-xs text-destructive">{actionError}</p> : null}
     </div>
   )
 }

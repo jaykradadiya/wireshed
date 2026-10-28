@@ -1,5 +1,7 @@
 import {
   ActivityIcon,
+  AlertTriangleIcon,
+  ArrowRightIcon,
   ArrowUpRightIcon,
   BarChart3Icon,
   Building2Icon,
@@ -17,7 +19,6 @@ import {
   ZapIcon,
 } from 'lucide-react'
 import type { SystemMetrics } from '../../../types'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
@@ -85,338 +86,365 @@ export function MetricsTab({ metrics, maxDBSizeMB = '400', onNavigateTab }: Prop
   const pctDeadLettered = totalAttempted > 0 ? Math.round((deadLettered / totalAttempted) * 100) : 0
 
   return (
-    <div className="space-y-6">
-      {/* Top Health Status & Uptime Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent p-4">
-        <div className="flex items-center gap-3">
-          <div className="relative flex size-10 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-            <ShieldCheckIcon className="size-5" />
-            <span className="absolute -top-0.5 -right-0.5 flex size-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex size-2.5 rounded-full bg-emerald-500" />
-            </span>
-          </div>
-          <div>
-            <div className="flex items-center gap-2 font-semibold text-foreground">
-              <span>All WireShed Fleet Services Operational</span>
-              <Badge variant="outline" className="border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[10px]">
-                Nominal
-              </Badge>
+    <div className="space-y-8">
+      {/* Top Health Status & Uptime Banner (Double-Bezel Architecture) */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-1.5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-[calc(1rem-2px)] border border-emerald-500/20 bg-card/80 p-4 backdrop-blur-sm">
+          <div className="flex items-center gap-3.5">
+            <div className="relative flex size-11 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 shadow-[0_0_20px_rgba(16,185,129,0.15)] ring-1 ring-emerald-500/20 dark:text-emerald-400">
+              <ShieldCheckIcon className="size-5.5" aria-hidden="true" />
+              <span className="absolute -top-0.5 -right-0.5 flex size-2.5" aria-hidden="true">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+              </span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Ingress ingestion, durable retry queue, WebSocket multiplexer, and Postgres storage healthy.
-            </p>
+            <div>
+              <div className="flex items-center gap-2 font-semibold text-foreground">
+                <span className="text-sm">All WireShed Fleet Services Operational</span>
+                <Badge variant="outline" className="h-4.5 border-emerald-500/40 bg-emerald-500/10 px-1.5 font-mono text-[9px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  Nominal
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Ingress ingestion, durable retry queue, WebSocket multiplexer, and Postgres storage healthy.
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex items-center gap-1.5 rounded-md border border-border/70 bg-card px-2.5 py-1 text-xs text-muted-foreground font-mono">
-            <ClockIcon className="size-3 text-emerald-500" />
-            <span>Up {formatUptime(metrics?.server_uptime_seconds)}</span>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <div className="flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-3 py-1 font-mono text-xs tabular-nums text-muted-foreground shadow-2xs">
+              <ClockIcon className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span>Up {formatUptime(metrics?.server_uptime_seconds)}</span>
+            </div>
+            <Badge variant="secondary" className="rounded-full px-2.5 font-mono text-xs tabular-nums">
+              {metrics?.go_version || 'Go Runtime'}
+            </Badge>
+            <Badge variant="secondary" className="rounded-full px-2.5 font-mono text-xs">
+              PostgreSQL 16
+            </Badge>
           </div>
-          <Badge variant="secondary" className="font-mono text-xs">
-            {metrics?.go_version || 'Go Runtime'}
-          </Badge>
-          <Badge variant="secondary" className="font-mono text-xs">
-            PostgreSQL 16
-          </Badge>
         </div>
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* SECTION 1: SYSTEM HARDWARE & HOST MONITOR */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-            <CpuIcon className="size-4 text-primary" />
-            System Monitor & Host Infrastructure Telemetry
-          </h3>
-          <span className="text-[11px] text-muted-foreground">cgroup v2 & host hardware probes</span>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="flex size-6 items-center justify-center rounded-md border border-primary/20 bg-primary/10 text-primary">
+              <CpuIcon className="size-3.5" aria-hidden="true" />
+            </div>
+            <h3 className="text-sm font-semibold tracking-tight text-foreground">
+              Host Hardware & Runtime Probes
+            </h3>
+          </div>
+          <span className="font-mono text-[11px] text-muted-foreground">cgroup v2 runtime probe</span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {/* System RAM Card */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <ZapIcon className="size-3.5 text-sky-500" /> System & Container RAM
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {hostMemPercent}%
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <ZapIcon className="size-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                    Container RAM
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    {hostMemPercent}%
+                  </Badge>
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {hostTotalBytes > 0 ? `${formatBytes(hostUsedBytes)}` : `${heapMB} MB`}
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {hostTotalBytes > 0 ? `${formatBytes(hostUsedBytes)}` : `${heapMB} MB`}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-2">
-              <div className="flex justify-between text-[11px] text-muted-foreground">
-                <span>Total Available RAM</span>
-                <span className="font-mono font-medium text-foreground">
-                  {hostTotalBytes > 0 ? formatBytes(hostTotalBytes) : 'Dynamic'}
-                </span>
+              <div className="space-y-2">
+                <div className="flex justify-between text-[11px] text-muted-foreground">
+                  <span>Total Available</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">
+                    {hostTotalBytes > 0 ? formatBytes(hostTotalBytes) : 'Dynamic'}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={`h-full transition-all duration-500 rounded-full ${
+                      hostMemPercent > 85 ? 'bg-rose-500' : hostMemPercent > 70 ? 'bg-amber-500' : 'bg-sky-500'
+                    }`}
+                    style={{ width: `${Math.max(4, hostMemPercent || 15)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <span>RSS: {formatBytes(processRssBytes)}</span>
+                  <span>Sys: {goSysMB} MB</span>
+                </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={`h-full transition-all duration-500 ${
-                    hostMemPercent > 85 ? 'bg-rose-500' : hostMemPercent > 70 ? 'bg-amber-500' : 'bg-sky-500'
-                  }`}
-                  style={{ width: `${Math.max(4, hostMemPercent || 15)}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>Process RSS: {formatBytes(processRssBytes)}</span>
-                <span>Go Sys: {goSysMB} MB</span>
-              </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* CPU & Core Saturation */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <CpuIcon className="size-3.5 text-emerald-500" /> CPU Core Saturation
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {metrics?.num_cpu ?? 1} Cores
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <CpuIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    CPU Saturation
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    {metrics?.num_cpu ?? 1} Cores
+                  </Badge>
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {cpuPercent > 0 ? `${cpuPercent}%` : `${metrics?.num_goroutines ?? 0} gr`}
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {cpuPercent > 0 ? `${cpuPercent}%` : `${metrics?.num_goroutines ?? 0} gr`}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-2">
-              <div className="flex justify-between text-[11px] text-muted-foreground">
-                <span>Ingress & Worker Threads</span>
-                <span className="font-mono font-medium text-foreground">{metrics?.num_goroutines ?? 0} goroutines</span>
+              <div className="space-y-2">
+                <div className="flex justify-between text-[11px] text-muted-foreground">
+                  <span>Ingress Threads</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">{metrics?.num_goroutines ?? 0} gr</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-500 rounded-full"
+                    style={{ width: `${Math.max(4, Math.min(100, cpuPercent || 8))}%` }}
+                  />
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Scheduler nominal, zero leak detected
+                </p>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-500"
-                  style={{ width: `${Math.max(4, Math.min(100, cpuPercent || 8))}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                Runtime scheduler nominal, no goroutine leak detected
-              </p>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Filesystem Disk Headroom */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <HardDriveIcon className="size-3.5 text-amber-500" /> Filesystem Disk Storage
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {diskPercent > 0 ? `${diskPercent}% Used` : 'Local Volume'}
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <HardDriveIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    Filesystem Volume
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    {diskPercent > 0 ? `${diskPercent}% Used` : 'Volume'}
+                  </Badge>
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {diskTotalBytes > 0 ? formatBytes(diskTotalBytes - diskAvailBytes) : metrics?.database_size_pretty ?? '—'}
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {diskTotalBytes > 0 ? formatBytes(diskTotalBytes - diskAvailBytes) : metrics?.database_size_pretty ?? '—'}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-2">
-              <div className="flex justify-between text-[11px] text-muted-foreground">
-                <span>Free Volume Storage</span>
-                <span className="font-mono font-medium text-foreground">
-                  {diskAvailBytes > 0 ? formatBytes(diskAvailBytes) : 'Available'}
-                </span>
+              <div className="space-y-2">
+                <div className="flex justify-between text-[11px] text-muted-foreground">
+                  <span>Free Space</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">
+                    {diskAvailBytes > 0 ? formatBytes(diskAvailBytes) : 'Available'}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={`h-full transition-all duration-500 rounded-full ${
+                      diskPercent > 85 ? 'bg-rose-500' : 'bg-amber-500'
+                    }`}
+                    style={{ width: `${Math.max(4, diskPercent || 20)}%` }}
+                  />
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  DB disk footprint: {metrics?.database_size_pretty ?? '—'}
+                </p>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={`h-full transition-all duration-500 ${
-                    diskPercent > 85 ? 'bg-rose-500' : diskPercent > 70 ? 'bg-amber-500' : 'bg-amber-500'
-                  }`}
-                  style={{ width: `${Math.max(4, diskPercent || 20)}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                Database disk footprint: {metrics?.database_size_pretty ?? '—'}
-              </p>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Postgres Connection Pool Saturation */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <LayersIcon className="size-3.5 text-purple-500" /> PostgreSQL 16 Pool
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  Max: {pgMax || 20}
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <LayersIcon className="size-3.5 text-purple-600 dark:text-purple-400" aria-hidden="true" />
+                    Postgres 16 Pool
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    Max: {pgMax || 20}
+                  </Badge>
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {pgAcquired} <span className="text-sm font-normal text-muted-foreground">/ {pgTotal || pgMax || 20}</span>
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {pgAcquired} / {pgTotal || pgMax || 20}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-2">
-              <div className="flex justify-between text-[11px] text-muted-foreground">
-                <span>Acquired / In-Use</span>
-                <span className="font-mono font-medium text-foreground">{pgPoolSaturation}%</span>
+              <div className="space-y-2">
+                <div className="flex justify-between text-[11px] text-muted-foreground">
+                  <span>Pool Saturation</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">{pgPoolSaturation}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={`h-full transition-all duration-500 rounded-full ${
+                      pgPoolSaturation > 80 ? 'bg-rose-500' : 'bg-purple-500'
+                    }`}
+                    style={{ width: `${Math.max(6, pgPoolSaturation)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <span>Idle: {pgIdle} conns</span>
+                  <span>Total: {pgTotal} conns</span>
+                </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={`h-full transition-all duration-500 ${
-                    pgPoolSaturation > 80 ? 'bg-rose-500' : 'bg-purple-500'
-                  }`}
-                  style={{ width: `${Math.max(6, pgPoolSaturation)}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>Idle: {pgIdle} conns</span>
-                <span>Total: {pgTotal} conns</span>
-              </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* SECTION 2: WEBHOOK FLEET & DELIVERY ANALYTICS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-            <BarChart3Icon className="size-4 text-primary" />
-            Webhook Ingress & Forwarding Pipeline Analytics (24h Window)
-          </h3>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-xs">
-              {successRate}% Success Rate
-            </Badge>
+            <div className="flex size-6 items-center justify-center rounded-md border border-primary/20 bg-primary/10 text-primary">
+              <BarChart3Icon className="size-3.5" aria-hidden="true" />
+            </div>
+            <h3 className="text-sm font-semibold tracking-tight text-foreground">
+              Ingress & Forwarding Pipeline Analytics (24h)
+            </h3>
           </div>
+          <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-mono text-xs tabular-nums">
+            {successRate}% Success Rate
+          </Badge>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {/* 24h Ingestion Throughput */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <ActivityIcon className="size-3.5 text-emerald-500" /> 24h Ingress Volume
-                </CardDescription>
-                <span className="inline-flex size-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <ActivityIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    24h Ingress Volume
+                  </span>
+                  <span className="inline-flex size-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {metrics?.events_24h ? metrics.events_24h.toLocaleString() : (metrics?.total_events ? metrics.total_events.toLocaleString() : '0')}
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {metrics?.events_24h ? metrics.events_24h.toLocaleString() : (metrics?.total_events ? metrics.total_events.toLocaleString() : '0')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-1">
-              <p className="text-xs text-muted-foreground">Webhooks ingested in last 24h</p>
-              <div className="flex justify-between text-[11px] pt-1">
-                <span className="text-muted-foreground">Payload Ingress:</span>
-                <span className="font-mono font-medium text-foreground">
-                  {metrics?.ingress_bytes_pretty || '0 B'}
-                </span>
+              <div className="space-y-1 text-xs">
+                <p className="text-muted-foreground text-[11px]">Webhooks ingested in last 24h</p>
+                <div className="flex justify-between border-t border-border/50 pt-1 text-[11px]">
+                  <span className="text-muted-foreground">Payload Ingress:</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">
+                    {metrics?.ingress_bytes_pretty || '0 B'}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-muted-foreground">All-time Stored:</span>
+                  <span className="font-mono font-medium text-foreground tabular-nums">
+                    {metrics?.total_events.toLocaleString() ?? '—'}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted-foreground">All-time Stored:</span>
-                <span className="font-mono font-medium text-foreground">
-                  {metrics?.total_events.toLocaleString() ?? '—'}
-                </span>
-              </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Delivery Latency P50 & P95 */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <ClockIcon className="size-3.5 text-sky-500" /> Delivery Latency
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  P95: {metrics?.p95_delivery_duration_ms ?? 0} ms
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <ClockIcon className="size-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                    Delivery Latency
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    P95: {metrics?.p95_delivery_duration_ms ?? 0} ms
+                  </Badge>
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {metrics?.avg_delivery_duration_ms ?? 0} <span className="text-xs font-normal text-muted-foreground">ms avg</span>
+                </div>
               </div>
-              <CardTitle className="mt-1 text-2xl font-bold tracking-tight text-foreground font-mono">
-                {metrics?.avg_delivery_duration_ms ?? 0} <span className="text-sm font-normal text-muted-foreground">ms avg</span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-2">
-              <p className="text-xs text-muted-foreground">Target forwarding round-trip duration</p>
-              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/50">
-                <span className="text-muted-foreground">Target Status 2xx:</span>
-                <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">
-                  {metrics?.response_2xx ?? 0}
-                </span>
+              <div className="space-y-1 text-xs">
+                <p className="text-muted-foreground text-[11px]">Forwarding round-trip duration</p>
+                <div className="flex items-center justify-between border-t border-border/50 pt-1 text-[11px]">
+                  <span className="text-muted-foreground">Status 2xx:</span>
+                  <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {metrics?.response_2xx ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-muted-foreground">Status 4xx/5xx:</span>
+                  <span className="font-mono font-medium text-rose-700 dark:text-rose-400 tabular-nums">
+                    {(metrics?.response_4xx ?? 0) + (metrics?.response_5xx ?? 0)}
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted-foreground">Target Status 4xx/5xx:</span>
-                <span className="font-mono font-medium text-rose-600 dark:text-rose-400">
-                  {(metrics?.response_4xx ?? 0) + (metrics?.response_5xx ?? 0)}
-                </span>
-              </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Pipeline Delivery Breakdown */}
-          <Card className="border-border/80 shadow-xs sm:col-span-2">
-            <CardHeader className="p-4 pb-2">
-              <div className="flex items-center justify-between">
-                <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                  <CheckCircle2Icon className="size-3.5 text-emerald-500" /> Pipeline Forwarding State
-                </CardDescription>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {totalAttempted} Attempted
-                </Badge>
+          <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm sm:col-span-2">
+            <div className="flex h-full flex-col justify-between rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <CheckCircle2Icon className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    Pipeline Forwarding State
+                  </span>
+                  <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
+                    {totalAttempted} Attempted
+                  </Badge>
+                </div>
+                <div className="mt-2 flex items-baseline gap-3">
+                  <span className="font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                    {forwarded.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    Forwarded ({pctForwarded}%)
+                  </span>
+                </div>
               </div>
-              <div className="mt-1 flex items-baseline gap-3">
-                <span className="text-2xl font-bold tracking-tight text-foreground font-mono">
-                  {forwarded.toLocaleString()}
-                </span>
-                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                  Forwarded ({pctForwarded}%)
-                </span>
-              </div>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-3">
-              {/* Proportional Progress Bar */}
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="bg-emerald-500 transition-all duration-500"
-                  style={{ width: `${Math.max(2, pctForwarded)}%` }}
-                  title={`Forwarded: ${forwarded}`}
-                />
-                <div
-                  className="bg-rose-500 transition-all duration-500"
-                  style={{ width: `${pctFailed}%` }}
-                  title={`Failed: ${failed}`}
-                />
-                <div
-                  className="bg-purple-500 transition-all duration-500"
-                  style={{ width: `${pctDeadLettered}%` }}
-                  title={`Dead-lettered: ${deadLettered}`}
-                />
-              </div>
+              <div className="space-y-3">
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="bg-emerald-500 transition-all duration-500 rounded-l-full"
+                    style={{ width: `${Math.max(2, pctForwarded)}%` }}
+                    title={`Forwarded: ${forwarded}`}
+                  />
+                  <div
+                    className="bg-rose-500 transition-all duration-500"
+                    style={{ width: `${pctFailed}%` }}
+                    title={`Failed: ${failed}`}
+                  />
+                  <div
+                    className="bg-purple-500 transition-all duration-500 rounded-r-full"
+                    style={{ width: `${pctDeadLettered}%` }}
+                    title={`Dead-lettered: ${deadLettered}`}
+                  />
+                </div>
 
-              {/* Status Badges */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                <div className="rounded-md border border-emerald-500/20 bg-emerald-500/10 p-2 text-center">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">Forwarded</div>
-                  <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 font-mono">{forwarded}</div>
-                </div>
-                <div className="rounded-md border border-amber-500/20 bg-amber-500/10 p-2 text-center">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">Queued/Retry</div>
-                  <div className="text-sm font-bold text-amber-600 dark:text-amber-400 font-mono">{queued}</div>
-                </div>
-                <div className="rounded-md border border-rose-500/20 bg-rose-500/10 p-2 text-center">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">Failed</div>
-                  <div className="text-sm font-bold text-rose-600 dark:text-rose-400 font-mono">{failed}</div>
-                </div>
-                <div className="rounded-md border border-purple-500/20 bg-purple-500/10 p-2 text-center">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">DLQ Exhausted</div>
-                  <div className="text-sm font-bold text-purple-600 dark:text-purple-400 font-mono">{deadLettered}</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2 text-center">
+                    <div className="text-[10px] uppercase font-semibold text-muted-foreground">Forwarded</div>
+                    <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{forwarded}</div>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-2 text-center">
+                    <div className="text-[10px] uppercase font-semibold text-muted-foreground">Queued</div>
+                    <div className="font-mono text-sm font-bold text-amber-700 dark:text-amber-400 tabular-nums">{queued}</div>
+                  </div>
+                  <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-2 text-center">
+                    <div className="text-[10px] uppercase font-semibold text-muted-foreground">Failed</div>
+                    <div className="font-mono text-sm font-bold text-rose-700 dark:text-rose-400 tabular-nums">{failed}</div>
+                  </div>
+                  <div className="rounded-xl border border-purple-500/20 bg-purple-500/10 p-2 text-center">
+                    <div className="text-[10px] uppercase font-semibold text-muted-foreground">DLQ Exhausted</div>
+                    <div className="font-mono text-sm font-bold text-purple-700 dark:text-purple-400 tabular-nums">{deadLettered}</div>
+                  </div>
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -425,155 +453,172 @@ export function MetricsTab({ metrics, maxDBSizeMB = '400', onNavigateTab }: Prop
       {/* ───────────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Top Active Endpoints Leaderboard */}
-        <Card className="border-border/80 shadow-xs lg:col-span-2">
-          <CardHeader className="p-4 pb-2">
-            <div className="flex items-center justify-between">
-              <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-                <ServerIcon className="size-3.5 text-amber-500" /> High-Velocity Ingress Endpoints (24h)
-              </CardDescription>
+        <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs lg:col-span-2">
+          <div className="rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+            <div className="flex items-center justify-between border-b border-border/50 pb-3">
+              <div>
+                <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <ServerIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  High-Velocity Ingress Endpoints (24h)
+                </span>
+                <h4 className="text-base font-semibold text-foreground tracking-tight mt-0.5">
+                  Fleet Traffic Distribution
+                </h4>
+              </div>
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                className="h-7 text-xs gap-1 rounded-full text-muted-foreground hover:text-foreground cursor-pointer transition-colors duration-150"
                 onClick={() => onNavigateTab?.('endpoints')}
               >
                 <span>View all ({metrics?.total_endpoints ?? 0})</span>
-                <ArrowUpRightIcon className="size-3" />
+                <ArrowUpRightIcon className="size-3" aria-hidden="true" />
               </Button>
             </div>
-            <CardTitle className="text-base font-semibold text-foreground">
-              Fleet Traffic Distribution
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-2">
-            {metrics?.top_endpoints && metrics.top_endpoints.length > 0 ? (
-              <div className="divide-y divide-border/60">
-                {metrics.top_endpoints.map((ep, idx) => (
-                  <div key={ep.id} className="flex items-center justify-between py-2.5 text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="flex size-5 items-center justify-center rounded-full bg-muted text-[10px] font-mono font-bold text-muted-foreground">
-                        {idx + 1}
-                      </span>
-                      <div>
-                        <div className="font-semibold text-foreground">{ep.name}</div>
-                        <div className="font-mono text-[11px] text-muted-foreground">/{ep.slug}</div>
+            <div>
+              {metrics?.top_endpoints && metrics.top_endpoints.length > 0 ? (
+                <div className="divide-y divide-border/60">
+                  {metrics.top_endpoints.map((ep, idx) => (
+                    <div key={ep.id} className="flex items-center justify-between py-2.5 text-xs transition-colors hover:bg-muted/30 px-2 rounded-lg">
+                      <div className="flex items-center gap-3">
+                        <span className="flex size-5 items-center justify-center rounded-full bg-muted text-[10px] font-mono font-bold text-muted-foreground">
+                          {idx + 1}
+                        </span>
+                        <div>
+                          <div className="font-semibold text-foreground">{ep.name}</div>
+                          <div className="font-mono text-[11px] text-muted-foreground">/{ep.slug}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+                          {ep.event_count.toLocaleString()} events
+                        </Badge>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="font-mono text-xs">
-                        {ep.event_count.toLocaleString()} events
-                      </Badge>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
-                <ActivityIcon className="size-6 text-muted-foreground/50 mb-2" />
-                <span>No high-velocity webhook traffic recorded in the last 24-hour window.</span>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-8 text-center text-xs text-muted-foreground">
+                  <ActivityIcon className="size-6 text-muted-foreground/50 mb-2" aria-hidden="true" />
+                  <span>No high-velocity webhook traffic recorded in the last 24-hour window.</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
 
         {/* Go Runtime & WebSocket Telemetry */}
-        <Card className="border-border/80 shadow-xs">
-          <CardHeader className="p-4 pb-2">
-            <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-              <ZapIcon className="size-3.5 text-sky-500" /> Go Runtime & GC Internals
-            </CardDescription>
-            <CardTitle className="text-base font-semibold text-foreground">
-              Garbage Collector & Bridges
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-2 space-y-3">
-            <div className="flex items-center justify-between text-xs py-1 border-b border-border/50">
-              <span className="text-muted-foreground">WebSocket Tunnel Listeners</span>
-              <span className="font-mono font-bold text-foreground flex items-center gap-1.5">
-                <RadioIcon className="size-3 text-emerald-500 animate-pulse" />
-                {metrics?.active_ws_connections ?? 0}
+        <div className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs">
+          <div className="rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+            <div className="border-b border-border/50 pb-3">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <ZapIcon className="size-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                Go Runtime & GC Internals
               </span>
+              <h4 className="text-base font-semibold text-foreground tracking-tight mt-0.5">
+                Garbage Collector & Bridges
+              </h4>
             </div>
-            <div className="flex items-center justify-between text-xs py-1 border-b border-border/50">
-              <span className="text-muted-foreground">Heap Memory Allocated</span>
-              <span className="font-mono font-semibold text-foreground">{heapMB} MB</span>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between py-1 border-b border-border/50">
+                <span className="text-muted-foreground">WebSocket Tunnel Listeners</span>
+                <span className="font-mono font-bold text-foreground flex items-center gap-1.5 tabular-nums">
+                  <RadioIcon className="size-3 text-emerald-600 dark:text-emerald-400 animate-pulse" aria-hidden="true" />
+                  {metrics?.active_ws_connections ?? 0}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-border/50">
+                <span className="text-muted-foreground">Heap Memory Allocated</span>
+                <span className="font-mono font-semibold text-foreground tabular-nums">{heapMB} MB</span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-border/50">
+                <span className="text-muted-foreground">OS Virtual Memory (Sys)</span>
+                <span className="font-mono font-semibold text-foreground tabular-nums">{goSysMB} MB</span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-border/50">
+                <span className="text-muted-foreground">GC Stop-The-World Pause</span>
+                <span className="font-mono font-semibold text-foreground tabular-nums">{metrics?.gc_pause_total_ms ?? 0} ms</span>
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <span className="text-muted-foreground">Total GC Cycles</span>
+                <span className="font-mono font-semibold text-foreground tabular-nums">{metrics?.num_gc ?? 0}</span>
+              </div>
             </div>
-            <div className="flex items-center justify-between text-xs py-1 border-b border-border/50">
-              <span className="text-muted-foreground">OS Virtual Memory (Sys)</span>
-              <span className="font-mono font-semibold text-foreground">{goSysMB} MB</span>
-            </div>
-            <div className="flex items-center justify-between text-xs py-1 border-b border-border/50">
-              <span className="text-muted-foreground">GC Stop-The-World Pause</span>
-              <span className="font-mono font-semibold text-foreground">{metrics?.gc_pause_total_ms ?? 0} ms</span>
-            </div>
-            <div className="flex items-center justify-between text-xs py-1">
-              <span className="text-muted-foreground">Total GC Cycles</span>
-              <span className="font-mono font-semibold text-foreground">{metrics?.num_gc ?? 0}</span>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* SECTION 4: STORAGE CAP & RETENTION THRESHOLD */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <Card className="relative overflow-hidden border-border/80 shadow-xs">
-        <CardHeader className="p-4 pb-2">
+      <div className="rounded-2xl border border-border/70 bg-card/60 p-1.5 shadow-xs">
+        <div className="rounded-[calc(1rem-2px)] border border-border/40 bg-card p-4 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
           <div className="flex items-center justify-between">
-            <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
-              <DatabaseIcon className="size-3.5 text-indigo-500" /> PostgreSQL Retention Cap & Storage Margin
-            </CardDescription>
-            <Badge variant="outline" className="font-mono text-[10px]">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <DatabaseIcon className="size-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+              PostgreSQL Retention Cap & Storage Margin
+            </span>
+            <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
               Threshold: {maxDBSizeMB} MB
             </Badge>
           </div>
-          <CardTitle className="mt-1 text-xl font-bold tracking-tight text-foreground font-mono">
+          <div className="font-mono text-xl font-bold tracking-tight text-foreground tabular-nums">
             {metrics?.database_size_pretty ?? '—'} <span className="text-xs font-normal text-muted-foreground">consumed ({dbPercentage}%)</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-1 space-y-2">
-          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className={`h-full transition-all duration-500 ${
-                dbPercentage > 85 ? 'bg-rose-500' : dbPercentage > 70 ? 'bg-amber-500' : 'bg-indigo-500'
-              }`}
-              style={{ width: `${Math.max(4, dbPercentage)}%` }}
-            />
           </div>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-muted-foreground">
-            <span>
-              {dbPercentage > 85
-                ? '⚠️ Approaching database pruning cap. Automatic evictor will truncate aged events.'
-                : 'Storage within safe operational margin. Auto-eviction routine running.'}
-            </span>
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-[11px] text-primary"
-              onClick={() => onNavigateTab?.('config')}
-            >
-              Configure storage rules →
-            </Button>
+          <div className="space-y-2">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full transition-all duration-500 rounded-full ${
+                  dbPercentage > 85 ? 'bg-rose-500' : dbPercentage > 70 ? 'bg-amber-500' : 'bg-indigo-500'
+                }`}
+                style={{ width: `${Math.max(4, dbPercentage)}%` }}
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                {dbPercentage > 85 ? (
+                  <>
+                    <AlertTriangleIcon className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                    <span>Approaching database pruning cap. Automatic evictor will truncate aged events.</span>
+                  </>
+                ) : (
+                  'Storage within safe operational margin. Auto-eviction routine running.'
+                )}
+              </span>
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto gap-1 p-0 text-[11px] text-primary cursor-pointer"
+                onClick={() => onNavigateTab?.('config')}
+              >
+                <span>Configure storage rules</span>
+                <ArrowRightIcon className="size-3" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* SECTION 5: QUICK ADMINISTRATIVE JUMP */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div>
-        <h3 className="text-sm font-semibold text-foreground mb-3">Quick Administrative Jump</h3>
+      <div className="space-y-3">
+        <h4 className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+          Quick Administrative Navigation
+        </h4>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
             onClick={() => onNavigateTab?.('organizations')}
-            className="flex items-start gap-3 rounded-lg border border-border/80 bg-card p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40 cursor-pointer"
+            className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 text-left shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm active:scale-[0.98] cursor-pointer"
           >
-            <Building2Icon className="size-5 text-primary shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-semibold text-foreground">Manage Organizations</div>
-              <div className="text-[11px] text-muted-foreground">
-                Inspect multi-tenant accounts, workspaces and disable/restore status.
+            <div className="flex h-full items-start gap-3 rounded-[calc(1rem-2px)] border border-border/40 bg-card p-3.5 transition-colors group-hover:bg-accent/40">
+              <Building2Icon className="size-5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-foreground">Manage Organizations</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  Inspect multi-tenant accounts, workspaces and status.
+                </div>
               </div>
             </div>
           </button>
@@ -581,13 +626,15 @@ export function MetricsTab({ metrics, maxDBSizeMB = '400', onNavigateTab }: Prop
           <button
             type="button"
             onClick={() => onNavigateTab?.('endpoints')}
-            className="flex items-start gap-3 rounded-lg border border-border/80 bg-card p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40 cursor-pointer"
+            className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 text-left shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm active:scale-[0.98] cursor-pointer"
           >
-            <ServerIcon className="size-5 text-amber-500 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-semibold text-foreground">Global Endpoint Fleet</div>
-              <div className="text-[11px] text-muted-foreground">
-                Audit public/private ingress endpoints, device ownership, and slugs.
+            <div className="flex h-full items-start gap-3 rounded-[calc(1rem-2px)] border border-border/40 bg-card p-3.5 transition-colors group-hover:bg-accent/40">
+              <ServerIcon className="size-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-foreground">Global Endpoint Fleet</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  Audit public/private ingress endpoints, device ownership, and slugs.
+                </div>
               </div>
             </div>
           </button>
@@ -595,13 +642,15 @@ export function MetricsTab({ metrics, maxDBSizeMB = '400', onNavigateTab }: Prop
           <button
             type="button"
             onClick={() => onNavigateTab?.('config')}
-            className="flex items-start gap-3 rounded-lg border border-border/80 bg-card p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40 cursor-pointer"
+            className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 text-left shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm active:scale-[0.98] cursor-pointer"
           >
-            <SlidersIcon className="size-5 text-indigo-500 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-semibold text-foreground">Retention & Storage Rules</div>
-              <div className="text-[11px] text-muted-foreground">
-                Configure auto-prune retention age and database disk thresholds.
+            <div className="flex h-full items-start gap-3 rounded-[calc(1rem-2px)] border border-border/40 bg-card p-3.5 transition-colors group-hover:bg-accent/40">
+              <SlidersIcon className="size-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-foreground">Retention & Storage Rules</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  Configure auto-prune retention age and disk thresholds.
+                </div>
               </div>
             </div>
           </button>
@@ -609,13 +658,15 @@ export function MetricsTab({ metrics, maxDBSizeMB = '400', onNavigateTab }: Prop
           <button
             type="button"
             onClick={() => onNavigateTab?.('audit')}
-            className="flex items-start gap-3 rounded-lg border border-border/80 bg-card p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40 cursor-pointer"
+            className="group rounded-2xl border border-border/70 bg-card/60 p-1.5 text-left shadow-xs transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-border hover:shadow-sm active:scale-[0.98] cursor-pointer"
           >
-            <ScrollTextIcon className="size-5 text-emerald-500 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-semibold text-foreground">Forensic Audit Trail</div>
-              <div className="text-[11px] text-muted-foreground">
-                Examine administrative mutations, user actions and security records.
+            <div className="flex h-full items-start gap-3 rounded-[calc(1rem-2px)] border border-border/40 bg-card p-3.5 transition-colors group-hover:bg-accent/40">
+              <ScrollTextIcon className="size-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-semibold text-foreground">Forensic Audit Trail</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  Examine administrative mutations, user actions and security records.
+                </div>
               </div>
             </div>
           </button>

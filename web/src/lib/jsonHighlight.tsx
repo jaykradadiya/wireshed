@@ -6,7 +6,7 @@ export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNo
 
   if (value === null) {
     nodes.push(
-      <span key={`${prefix}-null`} className="text-orange-700">
+      <span key={`${prefix}-null`} className="text-orange-600 dark:text-orange-400">
         null
       </span>,
     )
@@ -15,7 +15,7 @@ export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNo
 
   if (typeof value === 'boolean') {
     nodes.push(
-      <span key={`${prefix}-bool`} className="text-orange-700">
+      <span key={`${prefix}-bool`} className="text-orange-600 dark:text-orange-400">
         {String(value)}
       </span>,
     )
@@ -24,7 +24,7 @@ export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNo
 
   if (typeof value === 'number') {
     nodes.push(
-      <span key={`${prefix}-num`} className="text-blue-700">
+      <span key={`${prefix}-num`} className="text-blue-600 dark:text-blue-400">
         {String(value)}
       </span>,
     )
@@ -33,7 +33,7 @@ export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNo
 
   if (typeof value === 'string') {
     nodes.push(
-      <span key={`${prefix}-str`} className="text-emerald-700">
+      <span key={`${prefix}-str`} className="text-emerald-600 dark:text-emerald-400">
         {JSON.stringify(value)}
       </span>,
     )
@@ -75,7 +75,7 @@ export function highlightJson(value: unknown, indent = 0, prefix = 'r'): ReactNo
       nodes.push(
         <span key={`${prefix}-ok-${key}-${i}`}>
           {pad}{'  '}
-          <span className="text-sky-800">{JSON.stringify(key)}</span>
+          <span className="text-sky-700 dark:text-sky-300 font-medium">{JSON.stringify(key)}</span>
           {': '}
           {highlightJson(val, indent + 1, `${prefix}-${key}-${i}`)}
           {i < entries.length - 1 ? ',\n' : '\n'}

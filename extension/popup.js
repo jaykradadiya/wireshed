@@ -100,8 +100,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!logs || logs.length === 0) {
         logList.innerHTML = `
           <div class="empty-state">
-            No webhook forwards captured yet.<br />
-            Forward events from <strong style="color: var(--text);">wireshed.jayradadiya.workers.dev</strong> to view live traffic here.
+            <svg class="empty-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 11V4h16v7"></path>
+              <path d="M4 11l3 7h10l3-7"></path>
+              <line x1="10" y1="14" x2="14" y2="14"></line>
+            </svg>
+            <div style="font-weight: 500; color: var(--text);">No webhook forwards captured yet</div>
+            <div class="empty-sub">Forward events from <strong style="color: var(--text);">wireshed.jayradadiya.workers.dev</strong> to view live traffic here.</div>
           </div>
         `
         return
@@ -129,20 +134,25 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
 
+        const methodUpper = (item.method || 'POST').toUpperCase()
+        const methodClass = 'method-' + methodUpper.toLowerCase()
+
         itemEl.innerHTML = `
           <div class="log-row">
             <div class="log-left">
-              <span class="method-tag">${item.method || 'POST'}</span>
+              <span class="method-tag ${methodClass}">${methodUpper}</span>
               <span class="log-path" title="${item.url}">${cleanPath(item.url)}</span>
             </div>
             <div class="log-right">
               <span class="status-tag ${statusClass}">${statusText}</span>
               <span class="log-ms">${item.duration_ms}ms</span>
-              <span class="chevron">▶</span>
+              <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
             </div>
           </div>
           <div class="log-details">
-            ${item.error ? `<div class="detail-section" style="color: var(--danger); font-weight: 500;">⚠ ${item.error}</div>` : ''}
+            ${item.error ? `<div class="detail-section error-banner">⚠ ${item.error}</div>` : ''}
             <div class="detail-section">
               <div class="detail-label">
                 <span>Destination URL</span>

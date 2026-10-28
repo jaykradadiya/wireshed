@@ -1,4 +1,11 @@
 import { useEffect, useState } from 'react'
+import {
+  AlertCircleIcon,
+  Loader2Icon,
+  MousePointerClickIcon,
+  RadioTowerIcon,
+  RotateCcwIcon,
+} from 'lucide-react'
 import type { ForwardingStatus, TunnelAck, WebhookEventView } from '../../types'
 import { byteSize, formatBytes } from '../../lib/bytes'
 import {
@@ -12,7 +19,7 @@ import {
   ingestResponseHeaders,
   isInspectOnlyError,
 } from '../../lib/forwarding'
-import { contentTypeLabel, queryParamEntries } from '../../lib/requestInspect'
+import { contentTypeLabel, methodBadgeClass, queryParamEntries, statusBadgeClass } from '../../lib/requestInspect'
 import { JsonBodyPanel } from './JsonBodyPanel'
 import { HeadersTable, KeyValueTable } from './KeyValueTable'
 import { CopyButton } from '../ui/CopyButton'
@@ -171,8 +178,11 @@ function SummaryStrip({ item, ack }: { item: WebhookEventView; ack: TunnelAck | 
           </Badge>
           {ack?.status_code != null ? (
             <Badge
-              variant={httpBadgeVariant(ack.status_code)}
-              className="rounded-md font-mono text-[11px]"
+              variant="outline"
+              className={cn(
+                'rounded-md font-mono text-[11px] border',
+                statusBadgeClass(ack.status_code),
+              )}
             >
               upstream {ack.status_code}
             </Badge>
@@ -192,7 +202,7 @@ function SummaryStrip({ item, ack }: { item: WebhookEventView; ack: TunnelAck | 
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Duration
           </span>
-          <span className="font-mono text-foreground">
+          <span className="font-mono tabular-nums text-foreground">
             {ack ? `${ack.duration_ms} ms` : '—'}
           </span>
         </div>
@@ -200,13 +210,13 @@ function SummaryStrip({ item, ack }: { item: WebhookEventView; ack: TunnelAck | 
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Size
           </span>
-          <span className="font-mono text-foreground">{formatBytes(requestSize)}</span>
+          <span className="font-mono tabular-nums text-foreground">{formatBytes(requestSize)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Date
           </span>
-          <span className="font-mono text-foreground">
+          <span className="font-mono tabular-nums text-foreground">
             {formatDateCompact(item.event.received_at)}
           </span>
         </div>
@@ -244,9 +254,14 @@ function RequestPanel({ item }: { item: WebhookEventView }) {
             {
               label: 'Method',
               value: (
-                <Badge variant="secondary" className="rounded-md font-mono text-[11px]">
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider border leading-none',
+                    methodBadgeClass(item.event.method),
+                  )}
+                >
                   {item.event.method}
-                </Badge>
+                </span>
               ),
             },
             {
@@ -333,7 +348,7 @@ function AttemptPicker({
             type="button"
             size="xs"
             variant={active ? 'secondary' : 'outline'}
-            className="font-mono text-[11px]"
+            className="cursor-pointer font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
             onClick={() => onSelect(ack.id)}
           >
             {label}
@@ -348,20 +363,34 @@ function EmptyForwardState({ item }: { item: WebhookEventView }) {
   const inspectOnly = isInspectOnlyError(item.event.last_error)
   const capHint = attemptCapHint(item.event.attempt_count, item.event.forwarding_status)
   return (
-    <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-lg border border-border bg-card px-6 text-center text-sm text-muted-foreground">
-      <p className="m-0">
-        {inspectOnly
-          ? 'No forward yet — set forward_to on the endpoint to deliver this webhook to localhost.'
-          : capHint
-            ? capHint
-            : 'No localhost delivery yet.'}
-      </p>
-      {inspectOnly && item.event.last_error ? (
-        <p className="m-0 font-mono text-xs text-muted-foreground">{item.event.last_error}</p>
-      ) : null}
-      {!inspectOnly && item.event.last_error && !capHint ? (
-        <p className="m-0 font-mono text-xs text-destructive">{item.event.last_error}</p>
-      ) : null}
+    <div className="flex h-full min-h-60 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-card p-6 text-center">
+      <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground shadow-xs">
+        <RadioTowerIcon className="size-5" aria-hidden="true" />
+      </div>
+      <div className="max-w-md space-y-1">
+        <p className="text-xs font-semibold text-foreground">
+          {inspectOnly ? 'Forwarding Not Configured' : 'No Delivery Recorded'}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {inspectOnly
+            ? 'Set forward_to on the endpoint to deliver this webhook to localhost.'
+            : capHint
+              ? capHint
+              : 'No localhost delivery yet.'}
+        </p>
+        {item.event.last_error && !capHint ? (
+          <p
+            className={cn(
+              'mt-2 rounded border px-2 py-1 font-mono text-[11px]',
+              inspectOnly
+                ? 'border-border bg-muted/50 text-muted-foreground'
+                : 'border-destructive/30 bg-destructive/10 text-destructive',
+            )}
+          >
+            {item.event.last_error}
+          </p>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -445,9 +474,14 @@ function DeliveryPanel({
             {
               label: 'Method',
               value: (
-                <Badge variant="secondary" className="rounded-md font-mono text-[11px]">
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider border leading-none',
+                    methodBadgeClass(item.event.method),
+                  )}
+                >
                   {item.event.method}
-                </Badge>
+                </span>
               ),
             },
             {
@@ -471,8 +505,11 @@ function DeliveryPanel({
               label: 'Status',
               value: (
                 <Badge
-                  variant={httpBadgeVariant(ack.status_code)}
-                  className="rounded-md font-mono text-[11px]"
+                  variant="outline"
+                  className={cn(
+                    'rounded-md font-mono text-[11px] border',
+                    statusBadgeClass(ack.status_code),
+                  )}
                 >
                   {ack.status_code ?? '—'}
                 </Badge>
@@ -545,24 +582,37 @@ export function PayloadInspector({
 }: Props) {
   if (!item && loading) {
     return (
-      <div className="flex h-full items-center justify-center bg-muted/30 text-sm text-muted-foreground">
-        Loading event…
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-muted/30 p-6 text-center text-muted-foreground">
+        <Loader2Icon className="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
+        <p className="text-xs font-medium text-foreground">Loading event…</p>
       </div>
     )
   }
 
   if (!item && detailError) {
     return (
-      <div className="flex h-full items-center justify-center bg-destructive/10 px-4 text-sm text-destructive">
-        Failed to load event: {detailError}
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-destructive/5 p-6 text-center">
+        <div className="flex size-9 items-center justify-center rounded-lg border border-destructive/20 bg-destructive/10 text-destructive shadow-xs">
+          <AlertCircleIcon className="size-4.5" aria-hidden="true" />
+        </div>
+        <p className="text-xs font-semibold text-destructive">Failed to load event</p>
+        <p className="max-w-sm font-mono text-[11px] text-destructive/90">{detailError}</p>
       </div>
     )
   }
 
   if (!item) {
     return (
-      <div className="flex h-full items-center justify-center bg-muted/30 text-sm text-muted-foreground">
-        Select a message to inspect.
+      <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-muted/30 p-6 text-center text-muted-foreground">
+        <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-xs">
+          <MousePointerClickIcon className="size-5" aria-hidden="true" />
+        </div>
+        <div className="space-y-0.5">
+          <p className="text-xs font-semibold text-foreground">No message selected</p>
+          <p className="max-w-xs text-[11px] text-muted-foreground">
+            Select a message from the list on the left to inspect headers, payload, and delivery traces.
+          </p>
+        </div>
       </div>
     )
   }
@@ -633,8 +683,15 @@ function PayloadInspectorBody({
             <CopyButton value={item.event.id} label="Copy ID" />
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button type="button" size="sm" disabled={!canReplay} onClick={onReplay}>
-                  Replay to Localhost
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!canReplay}
+                  onClick={onReplay}
+                  className="cursor-pointer gap-1.5 transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <RotateCcwIcon className="size-3.5" aria-hidden="true" />
+                  <span>Replay to Localhost</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{replayReason}</TooltipContent>

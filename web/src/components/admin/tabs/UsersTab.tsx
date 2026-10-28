@@ -10,7 +10,6 @@ import type { User } from '../../../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card } from '@/components/ui/card'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -62,146 +61,209 @@ export function UsersTab({ users, onImpersonate }: Props) {
     <div className="space-y-4">
       {/* Top Stats Banner */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card className="border-border/80 p-3 shadow-2xs">
-          <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
-            <UsersIcon className="size-3.5 text-primary" /> Total Accounts
-          </div>
-          <div className="text-xl font-bold text-foreground mt-0.5">{stats.total}</div>
-          <div className="text-[10px] text-muted-foreground">Registered developers & admins</div>
-        </Card>
-        <Card className="border-border/80 p-3 shadow-2xs">
-          <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
-            <ShieldAlertIcon className="size-3.5 text-amber-500" /> Super Administrators
-          </div>
-          <div className="text-xl font-bold text-foreground mt-0.5">{stats.superAdmins}</div>
-          <div className="text-[10px] text-muted-foreground">Platform governance access</div>
-        </Card>
-        <Card className="border-border/80 p-3 shadow-2xs">
-          <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
-            <UserCheckIcon className="size-3.5 text-emerald-500" /> Standard Users
-          </div>
-          <div className="text-xl font-bold text-foreground mt-0.5">{stats.standardUsers}</div>
-          <div className="text-[10px] text-muted-foreground">Tenant developers & workspace members</div>
-        </Card>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
-        <div className="relative w-full sm:w-72">
-          <SearchIcon className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
-          <Input
-            placeholder="Search email or user ID..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 pl-8 text-xs bg-background"
-          />
-        </div>
-
-        <div className="flex items-center rounded-md border border-border bg-background p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setRoleFilter('all')}
-            className={`px-2.5 py-1 rounded-sm transition ${
-              roleFilter === 'all'
-                ? 'bg-primary text-primary-foreground font-medium'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            All ({users.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoleFilter('super_admin')}
-            className={`px-2.5 py-1 rounded-sm transition ${
-              roleFilter === 'super_admin'
-                ? 'bg-primary text-primary-foreground font-medium'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Super Admins ({stats.superAdmins})
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoleFilter('user')}
-            className={`px-2.5 py-1 rounded-sm transition ${
-              roleFilter === 'user'
-                ? 'bg-primary text-primary-foreground font-medium'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Users ({stats.standardUsers})
-          </button>
-        </div>
-      </div>
-
-      {/* Users Table */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-        <div className="border-b border-border bg-muted/30 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground flex justify-between items-center">
-          <span>Registered Accounts ({filteredUsers.length})</span>
-          <span>Role & Impersonation Management</span>
-        </div>
-
-        <div className="divide-y divide-border">
-          {filteredUsers.length === 0 ? (
-            <div className="p-12 text-center text-xs text-muted-foreground">
-              No registered users match your criteria.
+        {/* Total Accounts */}
+        <div className="group rounded-2xl border border-border/80 bg-card/60 p-1.5 shadow-2xs backdrop-blur-sm transition-all duration-200 hover:border-primary/30">
+          <div className="flex h-full flex-col justify-between rounded-xl border border-border/50 bg-card/50 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                Total Accounts
+              </span>
+              <div className="flex size-7 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
+                <UsersIcon className="size-3.5" aria-hidden="true" />
+              </div>
             </div>
-          ) : (
-            filteredUsers.map((u) => {
-              const isSuperAdmin = u.role === 'super_admin'
-              const initials = u.email ? u.email.slice(0, 2).toUpperCase() : 'U'
+            <div className="mt-3">
+              <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                {stats.total.toLocaleString()}
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Registered developers & admins
+              </p>
+            </div>
+          </div>
+        </div>
 
-              return (
-                <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:bg-muted/20 transition">
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-semibold">
-                      {initials}
-                    </div>
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-foreground">{u.email}</span>
-                        <Badge
-                          variant={isSuperAdmin ? 'default' : 'secondary'}
-                          className={`text-[10px] capitalize ${
-                            isSuperAdmin
-                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                              : ''
-                          }`}
-                        >
-                          {isSuperAdmin ? 'Super Admin' : 'Standard User'}
-                        </Badge>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono text-[11px]">{u.id}</span>
-                        <CopyButton value={u.id} label="Copy User ID" />
-                        <span>·</span>
-                        <span>Joined {new Date(u.created_at).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-                  </div>
+        {/* Super Administrators */}
+        <div className="group rounded-2xl border border-border/80 bg-card/60 p-1.5 shadow-2xs backdrop-blur-sm transition-all duration-200 hover:border-amber-500/30">
+          <div className="flex h-full flex-col justify-between rounded-xl border border-border/50 bg-card/50 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                Super Administrators
+              </span>
+              <div className="flex size-7 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-amber-700 dark:text-amber-300">
+                {stats.superAdmins.toLocaleString()}
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Platform governance access
+              </p>
+            </div>
+          </div>
+        </div>
 
-                  <div className="flex items-center gap-2 self-start sm:self-center">
-                    {!isSuperAdmin ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setConfirmImpersonateUser(u)}
-                        className="h-8 gap-1.5 px-3 text-xs border-amber-500/30 text-amber-600 hover:bg-amber-500/10 dark:text-amber-400"
-                      >
-                        <EyeIcon className="size-3.5" />
-                        Impersonate User
-                      </Button>
-                    ) : (
-                      <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                        Primary Administrator
-                      </span>
-                    )}
-                  </div>
+        {/* Standard Users */}
+        <div className="group rounded-2xl border border-border/80 bg-card/60 p-1.5 shadow-2xs backdrop-blur-sm transition-all duration-200 hover:border-emerald-500/30">
+          <div className="flex h-full flex-col justify-between rounded-xl border border-border/50 bg-card/50 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                Standard Users
+              </span>
+              <div className="flex size-7 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                <UserCheckIcon className="size-3.5" aria-hidden="true" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-emerald-700 dark:text-emerald-300">
+                {stats.standardUsers.toLocaleString()}
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Tenant developers & workspace members
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter and Search Toolbar */}
+      <div className="rounded-2xl border border-border/80 bg-card/60 p-1.5 shadow-2xs backdrop-blur-sm">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-border/50 bg-card/40 p-3">
+          <div className="relative w-full sm:w-80">
+            <SearchIcon className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+            <Input
+              placeholder="Search email or user ID…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-8 pl-8 text-xs bg-background/80 border-border/80 focus-visible:ring-1 focus-visible:ring-ring"
+            />
+          </div>
+
+          <div className="flex items-center rounded-lg border border-border/80 bg-background/80 p-0.5 text-xs shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setRoleFilter('all')}
+              className={`px-3 py-1 rounded-md text-[11px] font-medium transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] cursor-pointer ${
+                roleFilter === 'all'
+                  ? 'bg-primary text-primary-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              All (<span className="font-mono tabular-nums">{users.length}</span>)
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter('super_admin')}
+              className={`px-3 py-1 rounded-md text-[11px] font-medium transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] cursor-pointer ${
+                roleFilter === 'super_admin'
+                  ? 'bg-primary text-primary-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Super Admins (<span className="font-mono tabular-nums">{stats.superAdmins}</span>)
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter('user')}
+              className={`px-3 py-1 rounded-md text-[11px] font-medium transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] cursor-pointer ${
+                roleFilter === 'user'
+                  ? 'bg-primary text-primary-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Users (<span className="font-mono tabular-nums">{stats.standardUsers}</span>)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Users Table / Master List */}
+      <div className="rounded-2xl border border-border/80 bg-card/60 p-1.5 shadow-sm backdrop-blur-md">
+        <div className="rounded-xl border border-border/50 bg-background/50 overflow-hidden">
+          <div className="border-b border-border/70 bg-muted/30 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground flex justify-between items-center">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground">
+              Registered Accounts ({filteredUsers.length})
+            </span>
+            <span className="text-[11px] font-mono text-muted-foreground">
+              Role & Impersonation Management
+            </span>
+          </div>
+
+          <div className="divide-y divide-border/60">
+            {filteredUsers.length === 0 ? (
+              <div className="py-14 text-center space-y-2">
+                <div className="inline-flex size-10 items-center justify-center rounded-xl border border-border bg-muted/40 text-muted-foreground">
+                  <UsersIcon className="size-5" aria-hidden="true" />
                 </div>
-              )
-            })
-          )}
+                <p className="text-sm font-medium text-foreground">No registered users match your criteria</p>
+                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                  Try clearing your search query or selecting a different role filter.
+                </p>
+              </div>
+            ) : (
+              filteredUsers.map((u) => {
+                const isSuperAdmin = u.role === 'super_admin'
+                const initials = u.email ? u.email.slice(0, 2).toUpperCase() : 'U'
+
+                return (
+                  <div
+                    key={u.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:bg-muted/30 transition-colors duration-150"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-muted/50 font-mono text-xs font-semibold text-foreground shadow-2xs">
+                        {initials}
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-foreground">{u.email}</span>
+                          <Badge
+                            variant={isSuperAdmin ? 'default' : 'secondary'}
+                            className={`text-[10px] capitalize ${
+                              isSuperAdmin
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                                : 'bg-muted/60 text-muted-foreground border-border/60'
+                            }`}
+                          >
+                            {isSuperAdmin ? 'Super Admin' : 'Standard User'}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <span className="font-mono text-[11px] text-muted-foreground">{u.id}</span>
+                          <CopyButton value={u.id} label="Copy User ID" />
+                          <span>·</span>
+                          <span className="font-mono tabular-nums text-[11px]">
+                            Joined {new Date(u.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-center">
+                      {!isSuperAdmin ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setConfirmImpersonateUser(u)}
+                          className="h-8 gap-1.5 px-3 text-xs border-amber-500/30 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/15 transition-colors cursor-pointer"
+                        >
+                          <EyeIcon className="size-3.5" aria-hidden="true" />
+                          Impersonate User
+                        </Button>
+                      ) : (
+                        <span className="rounded-md border border-border/60 bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                          Primary Administrator
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
         </div>
       </div>
 
@@ -210,13 +272,13 @@ export function UsersTab({ users, onImpersonate }: Props) {
         open={Boolean(confirmImpersonateUser)}
         onOpenChange={(open) => !open && setConfirmImpersonateUser(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="rounded-2xl border border-border/80 bg-card/95 p-6 shadow-xl backdrop-blur-md">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
-              <ShieldAlertIcon className="size-5" />
+              <ShieldAlertIcon className="size-5 shrink-0" aria-hidden="true" />
               Impersonate {confirmImpersonateUser?.email}?
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs text-muted-foreground space-y-2">
+            <AlertDialogDescription className="text-xs text-muted-foreground space-y-2 pt-1">
               <p>
                 You are about to generate an impersonation session token for{' '}
                 <strong className="text-foreground">{confirmImpersonateUser?.email}</strong>.
@@ -226,8 +288,8 @@ export function UsersTab({ users, onImpersonate }: Props) {
               </p>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogFooter className="pt-2">
+            <AlertDialogCancel className="cursor-pointer">Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (confirmImpersonateUser) {
@@ -235,7 +297,7 @@ export function UsersTab({ users, onImpersonate }: Props) {
                   setConfirmImpersonateUser(null)
                 }
               }}
-              className="bg-amber-600 hover:bg-amber-700 text-white"
+              className="bg-amber-600 hover:bg-amber-700 text-white cursor-pointer shadow-xs"
             >
               Confirm Impersonation
             </AlertDialogAction>

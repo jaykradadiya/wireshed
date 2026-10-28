@@ -10,9 +10,10 @@ const DISMISS_KEY = 'wireshed_cors_tip_dismissed'
 type Props = {
   storageKey?: string
   onOpenInstall?: () => void
+  compact?: boolean
 }
 
-export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall }: Props) {
+export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall, compact = false }: Props) {
   const [dismissed, setDismissed] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const { available: interceptorActive } = useInterceptor()
@@ -37,6 +38,37 @@ export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall }: Pr
     } else {
       setModalOpen(true)
     }
+  }
+
+  if (compact) {
+    if (interceptorActive) {
+      return (
+        <>
+          <div className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+            <CheckCircle2Icon className="size-2.5 text-emerald-600 dark:text-emerald-400" />
+            <span>CORS Bypassed</span>
+          </div>
+          <InterceptorModal open={modalOpen} onOpenChange={setModalOpen} />
+        </>
+      )
+    }
+
+    return (
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="h-5.5 gap-1 rounded-full border-amber-500/40 bg-amber-500/5 px-2 text-[10px] text-amber-700 hover:bg-amber-500/15 dark:text-amber-400 cursor-pointer"
+          onClick={handleOpenInstall}
+          title="Install extension to bypass browser CORS on localhost"
+        >
+          <DownloadIcon className="size-2.5" />
+          <span>Install Extension</span>
+        </Button>
+        <InterceptorModal open={modalOpen} onOpenChange={setModalOpen} />
+      </>
+    )
   }
 
   if (interceptorActive) {

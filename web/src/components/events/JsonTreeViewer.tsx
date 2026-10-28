@@ -59,17 +59,17 @@ function highlightText(text: string, search: string): ReactNode {
 
 function PrimitiveValue({ value, search }: { value: unknown; search: string }) {
   if (value === null) {
-    return <span className="text-orange-700">null</span>
+    return <span className="text-orange-600 dark:text-orange-400">null</span>
   }
   if (typeof value === 'boolean') {
-    return <span className="text-violet-700">{String(value)}</span>
+    return <span className="text-violet-600 dark:text-violet-400">{String(value)}</span>
   }
   if (typeof value === 'number') {
-    return <span className="text-orange-600">{String(value)}</span>
+    return <span className="text-orange-600 dark:text-orange-400">{String(value)}</span>
   }
   if (typeof value === 'string') {
     return (
-      <span className="text-emerald-700">
+      <span className="text-emerald-600 dark:text-emerald-400">
         &quot;{highlightText(value, search)}&quot;
       </span>
     )

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { InboxIcon } from 'lucide-react'
 import type { ForwardingStatus, WebhookEventView } from '../../types'
 import {
   attemptCapHint,
@@ -7,6 +8,7 @@ import {
   isInspectOnlyError,
 } from '../../lib/forwarding'
 import { formatRelativeTime } from '../../lib/relativeTime'
+import { methodBadgeClass, statusBadgeClass } from '../../lib/requestInspect'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -38,14 +40,6 @@ function shortId(id: string): string {
   return id.slice(-8)
 }
 
-function methodBadgeVariant(
-  method: string,
-): 'secondary' | 'outline' | 'destructive' | 'default' {
-  const upper = method.toUpperCase()
-  if (upper === 'DELETE') return 'destructive'
-  if (upper === 'GET') return 'outline'
-  return 'secondary'
-}
 
 function statusTone(
   status: number | null,
@@ -104,11 +98,21 @@ export function EventFeedTable({
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-card">
       <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
         <h2 className="m-0 text-sm font-semibold text-foreground">Messages</h2>
-        <span className="font-mono text-[11px] text-muted-foreground">{events.length}</span>
+        <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] tabular-nums">
+          {events.length}
+        </Badge>
       </div>
       {events.length === 0 ? (
-        <div className="px-3 py-6 text-sm text-muted-foreground">
-          Waiting for the first request. Use Send Test to inject one.
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <div className="flex size-9 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground shadow-xs">
+            <InboxIcon className="size-4.5" aria-hidden="true" />
+          </div>
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">No messages yet</p>
+            <p className="text-[11px] text-muted-foreground max-w-xs">
+              Waiting for the first request. Use Send Test to inject one.
+            </p>
+          </div>
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1">
@@ -153,31 +157,30 @@ export function EventFeedTable({
                         : failed
                           ? 'border-l-destructive/70 bg-destructive/5 hover:bg-destructive/10'
                           : flashing
-                            ? 'border-l-emerald-500 bg-emerald-50'
+                            ? 'border-l-emerald-500 bg-emerald-500/10 dark:bg-emerald-500/15'
                             : 'border-l-transparent hover:bg-muted/50',
                     )}
                   >
                     <button
                       type="button"
                       onClick={() => onSelect(row.event.id)}
-                      className="min-w-0 w-full text-left"
+                      className="min-w-0 w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <Badge
-                          variant={methodBadgeVariant(row.event.method)}
-                          className="shrink-0 rounded-md font-mono text-[11px]"
+                        <span
+                          className={cn(
+                            'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider border leading-none',
+                            methodBadgeClass(row.event.method),
+                          )}
                         >
                           {row.event.method}
-                        </Badge>
+                        </span>
                         <Badge
-                          variant={
-                            tone === 'fail'
-                              ? 'destructive'
-                              : tone === 'ok'
-                                ? 'secondary'
-                                : 'outline'
-                          }
-                          className="max-w-[7.5rem] shrink truncate rounded-md font-mono text-[11px]"
+                          variant="outline"
+                          className={cn(
+                            'max-w-[7.5rem] shrink truncate rounded-md font-mono text-[11px] border',
+                            statusBadgeClass(row.status_code, tone),
+                          )}
                         >
                           {statusLabel}
                         </Badge>
@@ -194,7 +197,7 @@ export function EventFeedTable({
                         )}
                       >
                         <span
-                          className="shrink-0"
+                          className="shrink-0 font-mono text-[11px] tabular-nums"
                           title={new Date(row.event.received_at).toLocaleString()}
                         >
                           {formatRelativeTime(row.event.received_at, nowMs)}
@@ -206,7 +209,7 @@ export function EventFeedTable({
                               className={cn(
                                 'min-w-0 truncate font-mono text-[10px]',
                                 isInspectOnlyError(row.event.last_error)
-                                  ? 'text-muted-foreground'
+                                   ? 'text-muted-foreground'
                                   : 'text-destructive',
                               )}
                               title={row.event.last_error}
@@ -229,6 +232,7 @@ export function EventFeedTable({
                               e.stopPropagation()
                               onReplay(row.event.id)
                             }}
+                            className="cursor-pointer transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
                           >
                             Replay
                           </Button>
@@ -239,12 +243,13 @@ export function EventFeedTable({
                         <TooltipTrigger asChild>
                           <Button
                             type="button"
-                            variant="destructive"
+                            variant="ghost"
                             size="xs"
                             onClick={(e) => {
                               e.stopPropagation()
                               onRemove(row.event.id)
                             }}
+                            className="cursor-pointer text-muted-foreground transition-colors duration-150 hover:bg-destructive/10 hover:text-destructive focus-visible:ring-1 focus-visible:ring-ring"
                           >
                             Remove
                           </Button>

@@ -55,9 +55,14 @@ export function DashboardLayout({
   const impersonating = isImpersonating()
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background font-sans text-sm text-foreground">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-background font-sans text-sm text-foreground selection:bg-emerald-500/20">
+      {/* Ambient Ethereal Glow Mesh (Vanguard Archetype) */}
+      <div
+        className="pointer-events-none fixed -top-48 left-1/2 -translate-x-1/2 h-[480px] w-[1000px] rounded-full bg-gradient-to-b from-emerald-500/8 via-sky-500/4 to-transparent blur-[140px]"
+        aria-hidden="true"
+      />
       {impersonating ? (
-        <div className="flex items-center justify-between border-b border-amber-500/40 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-600 dark:text-amber-400">
+        <div className="z-30 flex items-center justify-between border-b border-amber-500/40 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-600 dark:text-amber-400 backdrop-blur-md">
           <span>Viewing as impersonated user ({user?.email ?? 'active user'})</span>
           <button
             type="button"
@@ -65,7 +70,7 @@ export function DashboardLayout({
               exitImpersonation()
               window.location.reload()
             }}
-            className="font-medium underline hover:text-amber-500"
+            className="font-medium underline hover:text-amber-500 cursor-pointer"
           >
             Exit Impersonation
           </button>
@@ -94,7 +99,7 @@ export function DashboardLayout({
         onOpenOrgSettings={onOpenOrgSettings}
         onOpenWorkspaceSettings={onOpenWorkspaceSettings}
       />
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { Trash2Icon } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -6,6 +7,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
@@ -28,15 +30,33 @@ export function DeleteEndpointDialog({
 }: Props) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete endpoint?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Delete “{endpointName}” (/h/{endpointSlug})? This cannot be undone.
+          <AlertDialogMedia className="bg-destructive/10 text-destructive ring-1 ring-destructive/20 size-11 rounded-xl">
+            <Trash2Icon className="size-5" aria-hidden="true" />
+          </AlertDialogMedia>
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-destructive ring-1 ring-destructive/20">
+                Destructive Action
+              </span>
+            </div>
+            <AlertDialogTitle className="text-lg">Delete endpoint?</AlertDialogTitle>
+          </div>
+          <AlertDialogDescription className="text-xs leading-relaxed pt-1 space-y-2">
+            <p>
+              Are you sure you want to delete <strong className="font-semibold text-foreground">&ldquo;{endpointName}&rdquo;</strong>{' '}
+              (<code className="rounded-md bg-muted/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground font-medium border border-border/60">/h/{endpointSlug}</code>)?
+            </p>
+            <p className="text-muted-foreground/90">
+              All captured payloads, webhook history, and live event streams for this endpoint will be permanently erased. This action cannot be undone.
+            </p>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+        <AlertDialogFooter className="pt-2">
+          <AlertDialogCancel disabled={busy} className="cursor-pointer">
+            Cancel
+          </AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={busy}
@@ -44,8 +64,9 @@ export function DeleteEndpointDialog({
               e.preventDefault()
               onConfirm()
             }}
+            className="cursor-pointer shadow-xs"
           >
-            {busy ? 'Deleting…' : 'Delete'}
+            {busy ? 'Deleting…' : 'Delete Endpoint'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

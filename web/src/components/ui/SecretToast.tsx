@@ -39,7 +39,7 @@ export function SecretToast({ slug, secret, publicUrl, onDismiss }: Props) {
               <span className="w-16 shrink-0 text-[11px] uppercase tracking-wide text-muted-foreground">
                 URL
               </span>
-              <code className="min-w-0 flex-1 truncate font-mono text-xs text-emerald-700">
+              <code className="min-w-0 flex-1 truncate font-mono text-xs text-emerald-600 dark:text-emerald-400">
                 {publicUrl}
               </code>
               <CopyButton value={publicUrl} />

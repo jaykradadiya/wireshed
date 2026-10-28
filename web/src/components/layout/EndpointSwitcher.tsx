@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react'
 import {
   CheckIcon,
   ChevronDownIcon,
+  CornerDownLeftIcon,
   GlobeIcon,
   LockIcon,
   SearchIcon,
@@ -136,8 +137,21 @@ export function EndpointSwitcher({
     }
   }, [open])
 
+  const currentEndpoint = useMemo(() => {
+    return (
+      activeEndpoint ??
+      endpoints.find((ep) => ep.id === activeId) ??
+      (activeId ? null : endpoints[0] ?? null)
+    )
+  }, [activeEndpoint, endpoints, activeId])
+
+  const displayName = currentEndpoint
+    ? currentEndpoint.name?.trim() || currentEndpoint.slug
+    : null
+
   function renderRow(ep: Endpoint, extra?: ReactNode) {
-    const isSelected = ep.id === activeId
+    const isSelected = ep.id === (activeId ?? currentEndpoint?.id)
+    const rowDisplayName = ep.name?.trim() || ep.slug
     return (
       <DropdownMenuItem
         key={ep.id}
@@ -145,19 +159,19 @@ export function EndpointSwitcher({
           onSelect(ep.id)
           setOpen(false)
         }}
-        title={`${ep.name} (/h/${ep.slug})`}
+        title={`${rowDisplayName} (/h/${ep.slug})`}
         className="group flex cursor-pointer items-center justify-between gap-2 overflow-hidden px-2 py-1.5 text-xs font-mono"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {isSelected ? (
-            <CheckIcon className="size-3.5 text-emerald-600 shrink-0" />
+            <CheckIcon className="size-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" aria-hidden="true" />
           ) : (
             <div className="size-3.5 shrink-0" />
           )}
           <span className="font-medium text-foreground truncate min-w-0">
-            {ep.name}
+            {rowDisplayName}
           </span>
-          <span className="text-[10px] text-muted-foreground truncate shrink-0 max-w-[100px] sm:max-w-[120px]">
+          <span className="text-[10px] text-muted-foreground truncate shrink-0 max-w-24 sm:max-w-28">
             /h/{ep.slug}
           </span>
         </div>
@@ -169,35 +183,38 @@ export function EndpointSwitcher({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
           type="button"
-          title={activeEndpoint ? `${activeEndpoint.name} (/h/${activeEndpoint.slug})` : undefined}
-          className="flex h-8 min-w-0 max-w-sm sm:max-w-md flex-1 items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono transition-colors hover:bg-accent/50 focus:outline-none focus:ring-1 focus:ring-ring"
+          variant="outline"
+          size="xs"
+          title={
+            currentEndpoint
+              ? `${displayName} (/h/${currentEndpoint.slug})`
+              : 'Select endpoint'
+          }
+          className="h-7.5 min-w-36 sm:min-w-44 max-w-xs sm:max-w-sm flex-1 cursor-pointer justify-between gap-1.5 rounded-full px-2.5 font-mono text-xs transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <div className="flex min-w-0 items-center gap-1.5 truncate">
-            {activeEndpoint ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
+            {currentEndpoint ? (
               <>
                 <span className="font-semibold text-foreground truncate min-w-0">
-                  {activeEndpoint.name}
+                  {displayName}
                 </span>
-                <span className="text-[10px] text-muted-foreground truncate shrink-0 max-w-[100px] sm:max-w-[130px]">
-                  /h/{activeEndpoint.slug}
-                </span>
-                {activeEndpoint.visibility === 'private' ? (
-                  <LockIcon className="size-3 text-muted-foreground shrink-0" />
+                {currentEndpoint.visibility === 'private' ? (
+                  <LockIcon className="size-3 text-muted-foreground shrink-0" aria-hidden="true" />
                 ) : null}
               </>
             ) : (
-              <span className="text-muted-foreground">Select endpoint</span>
+              <span className="text-muted-foreground truncate">Select endpoint</span>
             )}
           </div>
-          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground opacity-70" />
-        </button>
+          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground opacity-70" aria-hidden="true" />
+        </Button>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="start" className="w-[360px] max-w-[calc(100vw-2rem)] overflow-x-hidden p-2 sm:w-[460px]">
         <div className="relative mb-2 px-1">
-          <SearchIcon className="absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
+          <SearchIcon className="absolute left-3 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
           <Input
             ref={searchInputRef}
             placeholder="Search or paste slug/URL..."
@@ -221,22 +238,28 @@ export function EndpointSwitcher({
 
         {showQuickOpen ? (
           <div className="mb-2 px-1">
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => void handleQuickOpen()}
               disabled={quickOpening}
-              className="flex w-full items-center justify-between rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+              className="h-auto w-full cursor-pointer justify-between rounded-md border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-normal text-emerald-700 transition-colors duration-150 hover:bg-emerald-500/20 hover:text-emerald-700 focus-visible:ring-1 focus-visible:ring-ring dark:text-emerald-400 dark:hover:text-emerald-400"
             >
               <div className="flex items-center gap-1.5 truncate">
-                <GlobeIcon className="size-3.5 shrink-0" />
+                <GlobeIcon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   {quickOpening ? 'Resolving...' : `Open "${extractedSlug}"`}
                 </span>
               </div>
-              <Badge variant="outline" className="h-4 border-emerald-500/40 text-[9px]">
-                Enter ↵
+              <Badge
+                variant="outline"
+                className="h-4 gap-1 border-emerald-500/40 bg-transparent px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-400"
+              >
+                <span>Enter</span>
+                <CornerDownLeftIcon className="size-2.5" aria-hidden="true" />
               </Badge>
-            </button>
+            </Button>
           </div>
         ) : null}
 
@@ -257,7 +280,7 @@ export function EndpointSwitcher({
                       </Badge>
                     ) : null}
                     {ep.forward_to ? (
-                      <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono text-emerald-600">
+                      <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                         Fwd
                       </Badge>
                     ) : null}
@@ -272,7 +295,7 @@ export function EndpointSwitcher({
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <span className="flex items-center gap-1">
-                  <GlobeIcon className="size-3 text-emerald-600" />
+                  <GlobeIcon className="size-3 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                   Shared & Public
                 </span>
                 <span className="font-mono text-[9px]">{filteredShared.length}</span>
@@ -293,10 +316,11 @@ export function EndpointSwitcher({
                           e.stopPropagation()
                           onRemoveShared(ep.id)
                         }}
-                        className="size-4 p-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                        className="size-4 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-destructive cursor-pointer transition-opacity duration-150 focus-visible:ring-1 focus-visible:ring-ring"
                         title="Remove from switcher"
+                        aria-label="Remove from switcher"
                       >
-                        <XIcon className="size-3" />
+                        <XIcon className="size-3" aria-hidden="true" />
                       </Button>
                     ) : null}
                   </>,
@@ -306,8 +330,10 @@ export function EndpointSwitcher({
           ) : null}
 
           {filteredMy.length === 0 && filteredShared.length === 0 && !showQuickOpen ? (
-            <div className="py-4 text-center text-xs text-muted-foreground">
-              No matching webhooks found
+            <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center">
+              <SearchIcon className="size-4 text-muted-foreground/60" aria-hidden="true" />
+              <p className="text-xs font-medium text-foreground">No matching webhooks found</p>
+              <p className="text-[11px] text-muted-foreground">Try a different name or paste a slug</p>
             </div>
           ) : null}
         </div>

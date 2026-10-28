@@ -1,13 +1,248 @@
 document.addEventListener('DOMContentLoaded', () => {
-  const forwardedEl = document.getElementById('stat-forwarded')
-  const errorsEl = document.getElementById('stat-errors')
+  const isTabMode = window.location.search.includes('mode=tab')
+  const btnExpand = document.getElementById('btn-expand')
 
-  if (chrome?.runtime?.sendMessage) {
-    chrome.runtime.sendMessage({ action: 'get_stats' }, (response) => {
-      if (response && response.stats) {
-        if (forwardedEl) forwardedEl.textContent = String(response.stats.forwardCount || 0)
-        if (errorsEl) errorsEl.textContent = String(response.stats.errorCount || 0)
+  if (isTabMode && btnExpand) {
+    btnExpand.style.display = 'none'
+    document.title = 'WireShed Interceptor — Live Inspector'
+  }
+
+  if (btnExpand) {
+    btnExpand.addEventListener('click', () => {
+      const fullUrl = chrome.runtime.getURL('popup.html?mode=tab')
+      if (chrome?.tabs?.create) {
+        chrome.tabs.create({ url: fullUrl })
+      } else {
+        window.open(fullUrl, '_blank')
       }
     })
   }
+
+  const mForwarded = document.getElementById('m-forwarded')
+  const mSuccess = document.getElementById('m-success')
+  const mSpeed = document.getElementById('m-speed')
+  const mErrors = document.getElementById('m-errors')
+  const targetCard = document.getElementById('target-card')
+  const targetUrl = document.getElementById('target-url')
+  const targetTime = document.getElementById('target-time')
+  const btnPing = document.getElementById('btn-ping')
+  const pingFeedback = document.getElementById('ping-feedback')
+  const logList = document.getElementById('log-list')
+  const btnClear = document.getElementById('btn-clear')
+
+  let currentTargetUrl = ''
+
+  function formatRelative(iso) {
+    if (!iso) return ''
+    const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000))
+    if (diff < 5) return 'just now'
+    if (diff < 60) return `${diff}s ago`
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+    return `${Math.floor(diff / 3600)}h ago`
+  }
+
+  function cleanPath(rawUrl) {
+    try {
+      const u = new URL(rawUrl)
+      return u.pathname + (u.search || '')
+    } catch {
+      return rawUrl
+    }
+  }
+
+  function generateCurl(item) {
+    let curl = `curl -X ${item.method || 'POST'} '${item.url}'`
+    if (item.headers && typeof item.headers === 'object') {
+      for (const [k, v] of Object.entries(item.headers)) {
+        curl += ` \\\n  -H '${k}: ${v}'`
+      }
+    }
+    if (item.body_preview) {
+      const escaped = item.body_preview.replace(/'/g, "'\\''")
+      curl += ` \\\n  --data '${escaped}'`
+    }
+    return curl
+  }
+
+  function render(stats, logs) {
+    const total = stats.forwardCount || 0
+    const errs = stats.errorCount || 0
+    const succ = stats.successCount || 0
+    const totalMs = stats.totalDurationMs || 0
+
+    if (mForwarded) mForwarded.textContent = String(total)
+    if (mErrors) {
+      mErrors.textContent = String(errs)
+      mErrors.style.color = errs > 0 ? 'var(--danger)' : 'var(--text)'
+    }
+    if (mSuccess) {
+      const rate = total > 0 ? Math.round((succ / total) * 100) : 100
+      mSuccess.textContent = `${rate}%`
+      mSuccess.style.color = rate >= 90 ? 'var(--success)' : rate >= 70 ? 'var(--warning)' : 'var(--danger)'
+    }
+    if (mSpeed) {
+      const avg = total > 0 ? Math.round(totalMs / total) : 0
+      mSpeed.textContent = `${avg}ms`
+    }
+
+    if (targetCard && targetUrl && targetTime) {
+      if (stats.lastUrl) {
+        currentTargetUrl = stats.lastUrl
+        targetCard.style.display = 'block'
+        targetUrl.textContent = stats.lastUrl
+        targetTime.textContent = formatRelative(stats.lastForwardedAt)
+      } else {
+        targetCard.style.display = 'none'
+      }
+    }
+
+    if (logList) {
+      if (!logs || logs.length === 0) {
+        logList.innerHTML = `
+          <div class="empty-state">
+            No webhook forwards captured yet.<br />
+            Forward events from <strong style="color: var(--text);">wireshed.jayradadiya.workers.dev</strong> to view live traffic here.
+          </div>
+        `
+        return
+      }
+
+      logList.innerHTML = ''
+      logs.forEach((item, index) => {
+        const itemEl = document.createElement('div')
+        itemEl.className = 'log-item' + (index === 0 ? ' open' : '') // Open the latest item by default
+
+        const isSuccess = item.status_code >= 200 && item.status_code < 400
+        const statusText = item.status_code === 0 ? 'ERR' : String(item.status_code)
+        const statusClass = isSuccess ? 'status-success' : 'status-error'
+
+        const formattedHeaders = item.headers && Object.keys(item.headers).length > 0
+          ? JSON.stringify(item.headers, null, 2)
+          : '(No custom headers)'
+
+        let formattedBody = '(Empty body)'
+        if (item.body_preview) {
+          try {
+            formattedBody = JSON.stringify(JSON.parse(item.body_preview), null, 2)
+          } catch {
+            formattedBody = item.body_preview
+          }
+        }
+
+        itemEl.innerHTML = `
+          <div class="log-row">
+            <div class="log-left">
+              <span class="method-tag">${item.method || 'POST'}</span>
+              <span class="log-path" title="${item.url}">${cleanPath(item.url)}</span>
+            </div>
+            <div class="log-right">
+              <span class="status-tag ${statusClass}">${statusText}</span>
+              <span class="log-ms">${item.duration_ms}ms</span>
+              <span class="chevron">▶</span>
+            </div>
+          </div>
+          <div class="log-details">
+            ${item.error ? `<div class="detail-section" style="color: var(--danger); font-weight: 500;">⚠ ${item.error}</div>` : ''}
+            <div class="detail-section">
+              <div class="detail-label">
+                <span>Destination URL</span>
+                <button class="btn-copy btn-copy-curl">Copy cURL</button>
+              </div>
+              <div class="code-box">${item.url}</div>
+            </div>
+            <div class="detail-section">
+              <div class="detail-label">
+                <span>Request Headers</span>
+              </div>
+              <div class="code-box">${formattedHeaders}</div>
+            </div>
+            <div class="detail-section">
+              <div class="detail-label">
+                <span>Payload Body Preview</span>
+                <button class="btn-copy btn-copy-body">Copy Body</button>
+              </div>
+              <div class="code-box">${formattedBody}</div>
+            </div>
+          </div>
+        `
+
+        // Toggle accordion on row click
+        const row = itemEl.querySelector('.log-row')
+        row?.addEventListener('click', () => {
+          itemEl.classList.toggle('open')
+        })
+
+        // Copy cURL
+        const copyCurlBtn = itemEl.querySelector('.btn-copy-curl')
+        copyCurlBtn?.addEventListener('click', (e) => {
+          e.stopPropagation()
+          navigator.clipboard.writeText(generateCurl(item)).then(() => {
+            copyCurlBtn.textContent = 'Copied!'
+            setTimeout(() => {
+              copyCurlBtn.textContent = 'Copy cURL'
+            }, 1500)
+          })
+        })
+
+        // Copy Body
+        const copyBodyBtn = itemEl.querySelector('.btn-copy-body')
+        copyBodyBtn?.addEventListener('click', (e) => {
+          e.stopPropagation()
+          navigator.clipboard.writeText(item.body_preview || '').then(() => {
+            copyBodyBtn.textContent = 'Copied!'
+            setTimeout(() => {
+              copyBodyBtn.textContent = 'Copy Body'
+            }, 1500)
+          })
+        })
+
+        logList.appendChild(itemEl)
+      })
+    }
+  }
+
+  function loadData() {
+    if (chrome?.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ action: 'get_stats' }, (response) => {
+        if (response && response.stats) {
+          render(response.stats, response.recentLogs || [])
+        }
+      })
+    }
+  }
+
+  if (btnPing && pingFeedback) {
+    btnPing.addEventListener('click', () => {
+      if (!currentTargetUrl) return
+      btnPing.textContent = 'Pinging…'
+      pingFeedback.style.display = 'block'
+      pingFeedback.style.color = 'var(--muted)'
+      pingFeedback.textContent = 'Checking connectivity to ' + currentTargetUrl + '…'
+
+      chrome.runtime.sendMessage({ action: 'ping_target', url: currentTargetUrl }, (res) => {
+        btnPing.textContent = 'Ping'
+        if (res && res.ok) {
+          pingFeedback.style.color = 'var(--success)'
+          pingFeedback.textContent = `● Reachable (${res.duration_ms}ms response from localhost)`
+        } else {
+          pingFeedback.style.color = 'var(--danger)'
+          pingFeedback.textContent = `● Unreachable: ${res?.error || 'Local server offline'}`
+        }
+      })
+    })
+  }
+
+  if (btnClear) {
+    btnClear.addEventListener('click', () => {
+      if (chrome?.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({ action: 'clear_stats' }, (response) => {
+          if (response && response.stats) {
+            render(response.stats, response.recentLogs || [])
+          }
+        })
+      }
+    })
+  }
+
+  loadData()
 })

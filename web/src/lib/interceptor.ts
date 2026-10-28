@@ -90,7 +90,7 @@ export async function forwardViaInterceptor(
   method: string,
   headers: Record<string, string> | undefined,
   rawBody: string | undefined,
-  timeoutMs = 30000
+  timeoutMs = 15000
 ): Promise<InterceptorForwardResult> {
   ensureListener()
 

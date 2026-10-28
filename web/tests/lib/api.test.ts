@@ -6,14 +6,12 @@ import {
   createInvitation,
   EVENT_PAGE_SIZE,
   getAdminEndpoints,
-  getAdminKey,
   getAdminOrganizations,
   listEndpoints,
   listEvents,
   listWorkspaceMembers,
   replayEvent,
   removeWorkspaceMember,
-  setAdminKey,
   setWorkspaceMemberRole,
   submitFeedback,
   getAdminFeedback,
@@ -51,7 +49,6 @@ describe('api client', () => {
         store.delete(k)
       },
     })
-    setAdminKey('test-key')
   })
 
   afterEach(() => {
@@ -60,13 +57,7 @@ describe('api client', () => {
     vi.restoreAllMocks()
   })
 
-  it('stores and reads admin key', () => {
-    expect(getAdminKey()).toBe('test-key')
-    setAdminKey('other')
-    expect(getAdminKey()).toBe('other')
-  })
-
-  it('sends admin key and parses endpoint list', async () => {
+  it('sends device id header and parses endpoint list', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       okJSON({
         endpoints: [{ id: '1', name: 'a', slug: 'a', forward_to: '', is_active: true, created_at: '' }],
@@ -79,7 +70,7 @@ describe('api client', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const headers = new Headers(init.headers)
-    expect(headers.get('X-Admin-Key')).toBe('test-key')
+    expect(headers.get('X-Device-ID')).toBeTruthy()
   })
 
   it('posts create endpoint body', async () => {
@@ -266,7 +257,7 @@ describe('api client', () => {
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(path).toBe('/v1/admin/endpoints')
     const headers = new Headers(init.headers)
-    expect(headers.get('X-Admin-Key')).toBe('test-key')
+    expect(headers.get('X-Device-ID')).toBeTruthy()
     expect(res.endpoints).toHaveLength(1)
     expect(res.endpoints[0].stats?.total_events).toBe(10)
     expect(res.total_analytics?.total_events).toBe(10)
@@ -331,7 +322,7 @@ describe('api client', () => {
     expect(path).toContain('limit=20')
     expect(path).toContain('offset=40')
     const headers = new Headers(init.headers)
-    expect(headers.get('X-Admin-Key')).toBe('test-key')
+    expect(headers.get('X-Device-ID')).toBeTruthy()
   })
 
   it('gets admin feedback stats', async () => {

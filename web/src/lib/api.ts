@@ -26,16 +26,6 @@ import type {
 import { apiURL } from './apiBase'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken } from './auth'
 
-const ADMIN_KEY_STORAGE = 'wireshed_admin_key'
-
-export function getAdminKey(): string {
-  return localStorage.getItem(ADMIN_KEY_STORAGE) || ''
-}
-
-export function setAdminKey(key: string): void {
-  localStorage.setItem(ADMIN_KEY_STORAGE, key)
-}
-
 export async function getEndpointBySlug(slug: string): Promise<{ endpoint: Endpoint; public_url: string }> {
   return request<{ endpoint: Endpoint; public_url: string }>(`/v1/endpoints/${slug}`, undefined, slug)
 }
@@ -46,11 +36,6 @@ async function request<T>(path: string, init?: RequestInit, slug?: string): Prom
   const token = getAuthToken()
   if (token) {
     headers.set('Authorization', `Bearer ${token}`)
-  } else {
-    const adminKey = getAdminKey()
-    if (adminKey) {
-      headers.set('X-Admin-Key', adminKey)
-    }
   }
   if (slug) {
     const epToken = getEndpointToken(slug)

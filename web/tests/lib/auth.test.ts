@@ -5,6 +5,7 @@ import {
   getAuthToken,
   getDeviceID,
   getEndpointToken,
+  getStorage,
   isImpersonating,
   saveEndpointToken,
   setAuthToken,
@@ -72,5 +73,31 @@ describe('auth utilities', () => {
 
     saveEndpointToken('demo-slug', 'ws_sec_abc123')
     expect(getEndpointToken('demo-slug')).toBe('ws_sec_abc123')
+  })
+
+  it('handles environment without localStorage gracefully with stable device ID', () => {
+    vi.stubGlobal('localStorage', undefined)
+    vi.stubGlobal('window', {})
+    expect(getStorage()).toBeNull()
+    expect(getAuthToken()).toBeNull()
+    const dev1 = getDeviceID()
+    expect(dev1).toBeTruthy()
+    const dev2 = getDeviceID()
+    expect(dev2).toBe(dev1)
+  })
+
+  it('safely handles storage write throws without crashing', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+      removeItem: () => {
+        throw new Error('SecurityError')
+      },
+    })
+    expect(() => setAuthToken('token-123')).not.toThrow()
+    expect(() => clearAuthToken()).not.toThrow()
+    expect(() => saveEndpointToken('ep-1', 'tok')).not.toThrow()
   })
 })

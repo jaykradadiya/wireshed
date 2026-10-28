@@ -1,6 +1,8 @@
 // WireShed Interceptor - Background Service Worker (Manifest V3)
 // Bypasses browser CORS and Private Network Access limitations using host_permissions: ["<all_urls>"]
 
+const VERSION = '1.1.0'
+
 const SKIP_HEADERS = new Set([
   'host',
   'content-length',
@@ -21,10 +23,39 @@ const SKIP_HEADERS = new Set([
 
 let stats = {
   forwardCount: 0,
+  successCount: 0,
   errorCount: 0,
+  totalDurationMs: 0,
   lastForwardedAt: null,
   lastUrl: null,
+  lastStatus: null,
 }
+
+let recentLogs = []
+
+function restorePersisted() {
+  if (chrome.storage?.local) {
+    chrome.storage.local.get(['wireshed_stats', 'wireshed_recent_logs'], (data) => {
+      if (data.wireshed_stats) {
+        stats = Object.assign(stats, data.wireshed_stats)
+      }
+      if (Array.isArray(data.wireshed_recent_logs)) {
+        recentLogs = data.wireshed_recent_logs
+      }
+    })
+  }
+}
+
+function persistState() {
+  if (chrome.storage?.local) {
+    chrome.storage.local.set({
+      wireshed_stats: stats,
+      wireshed_recent_logs: recentLogs,
+    })
+  }
+}
+
+restorePersisted()
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== 'object') {
@@ -34,16 +65,58 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.action === 'ping') {
     sendResponse({
       status: 'ok',
-      version: '1.0.0',
+      version: VERSION,
       agent: 'wireshed-interceptor',
       stats,
+      recentLogs,
     })
     return false
   }
 
   if (message.action === 'get_stats') {
-    sendResponse({ stats })
+    sendResponse({
+      version: VERSION,
+      stats,
+      recentLogs,
+    })
     return false
+  }
+
+  if (message.action === 'clear_stats') {
+    stats = {
+      forwardCount: 0,
+      successCount: 0,
+      errorCount: 0,
+      totalDurationMs: 0,
+      lastForwardedAt: null,
+      lastUrl: null,
+      lastStatus: null,
+    }
+    recentLogs = []
+    persistState()
+    sendResponse({
+      status: 'ok',
+      stats,
+      recentLogs,
+    })
+    return false
+  }
+
+  if (message.action === 'ping_target') {
+    const targetUrl = message.url
+    if (!targetUrl) {
+      sendResponse({ ok: false, error: 'No URL provided' })
+      return false
+    }
+    const started = performance.now()
+    fetch(targetUrl, { method: 'GET', mode: 'no-cors' })
+      .then(() => {
+        sendResponse({ ok: true, duration_ms: Math.round(performance.now() - started) })
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, error: err.message || 'Connection failed' })
+      })
+    return true
   }
 
   if (message.action === 'forward') {
@@ -79,12 +152,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       raw_body !== undefined &&
       raw_body !== null
 
+    const bodyPreview = typeof raw_body === 'string' ? raw_body.slice(0, 4000) : ''
+
+    const abortCtrl = new AbortController()
+    const timeoutId = setTimeout(() => abortCtrl.abort(), 15000)
+
     fetch(url, {
       method,
       headers: reqHeaders,
       body: hasBody ? raw_body : undefined,
+      signal: abortCtrl.signal,
     })
       .then(async (res) => {
+        clearTimeout(timeoutId)
         const bodyText = await res.text()
         const resHeaders = {}
         res.headers.forEach((value, key) => {
@@ -93,8 +173,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const duration = Math.round(performance.now() - started)
 
         stats.forwardCount += 1
+        if (res.status >= 200 && res.status < 400) {
+          stats.successCount += 1
+        } else {
+          stats.errorCount += 1
+        }
+        stats.totalDurationMs += duration
         stats.lastForwardedAt = new Date().toISOString()
         stats.lastUrl = url
+        stats.lastStatus = res.status
+
+        recentLogs.unshift({
+          id: Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+          timestamp: new Date().toISOString(),
+          method,
+          url,
+          status_code: res.status,
+          duration_ms: duration,
+          headers,
+          body_preview: bodyPreview,
+          error: '',
+        })
+        if (recentLogs.length > 15) recentLogs.length = 15
+        persistState()
 
         sendResponse({
           status_code: res.status,
@@ -105,12 +206,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         })
       })
       .catch((err) => {
+        clearTimeout(timeoutId)
         const duration = Math.round(performance.now() - started)
-        const errorMsg = err instanceof Error ? err.message : String(err)
+        const isTimeout = err.name === 'AbortError'
+        const errorMsg = isTimeout
+          ? 'Forward request timed out after 15s (local server unresponsive)'
+          : err.message || String(err)
 
+        stats.forwardCount += 1
         stats.errorCount += 1
+        stats.totalDurationMs += duration
         stats.lastForwardedAt = new Date().toISOString()
         stats.lastUrl = url
+        stats.lastStatus = 0
+
+        recentLogs.unshift({
+          id: Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+          timestamp: new Date().toISOString(),
+          method,
+          url,
+          status_code: 0,
+          duration_ms: duration,
+          headers,
+          body_preview: bodyPreview,
+          error: errorMsg,
+        })
+        if (recentLogs.length > 15) recentLogs.length = 15
+        persistState()
 
         sendResponse({
           status_code: 0,

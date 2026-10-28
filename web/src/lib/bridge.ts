@@ -175,12 +175,15 @@ export class BridgeClient {
       frame.method !== 'HEAD' &&
       frame.raw_body !== undefined &&
       frame.raw_body !== null
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timeoutId = abortCtrl ? setTimeout(() => abortCtrl.abort(), 15000) : null
     try {
       const res = await fetch(url, {
         method: frame.method || 'POST',
         headers,
         body: hasBody ? frame.raw_body : undefined,
         mode: 'cors',
+        signal: abortCtrl?.signal,
       })
       const body = await res.text()
       const responseHeaders: Record<string, string> = {}
@@ -198,6 +201,7 @@ export class BridgeClient {
       this.send(ack)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'forward failed'
+      const isTimeout = err instanceof Error && err.name === 'AbortError'
       const ack: AckFrame = {
         type: 'event:ack',
         event_id: frame.event_id,
@@ -205,12 +209,15 @@ export class BridgeClient {
         headers: {},
         body: '',
         duration_ms: Math.round(performance.now() - started),
-        error:
-          message === 'Failed to fetch'
-            ? 'Failed to fetch (CORS or unreachable forward_to — install the WireShed Interceptor extension or enable CORS on your local app)'
-            : message,
+        error: isTimeout
+          ? 'Forward request timed out after 15s (local server unresponsive)'
+          : message === 'Failed to fetch'
+          ? 'Failed to fetch (CORS or unreachable forward_to — install the WireShed Interceptor extension or enable CORS on your local app)'
+          : message,
       }
       this.send(ack)
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId)
     }
   }
 

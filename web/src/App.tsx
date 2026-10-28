@@ -59,8 +59,6 @@ export default function App() {
     mutate: mutateEndpoints,
     isLoading: endpointsLoading,
     error: endpointsError,
-    adminKey,
-    saveAdminKey,
   } = useEndpoints(workspaceId ? { workspaceId } : undefined)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -584,15 +582,31 @@ export default function App() {
       return
     }
     clearAction()
+    const existing = events.find((e) => e.id === eventId)
+    applyUpdate({
+      event_id: eventId,
+      forwarding_status: 'FORWARDING',
+      attempt_count: (existing?.attempt_count ?? 0) + 1,
+      last_error: null,
+    })
+    setActionMessage(`Replaying ${eventId.slice(0, 8)}...`)
+
     try {
       await replay(eventId)
-      setActionMessage(`Replay queued · ${eventId.slice(0, 8)}`)
-      await mutate()
+      setActionMessage(`Replay forwarded · ${eventId.slice(0, 8)}`)
       if (eventId === selectedEventId) {
         await reloadDetail()
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Replay failed')
+      if (existing) {
+        applyUpdate({
+          event_id: eventId,
+          forwarding_status: existing.forwarding_status,
+          attempt_count: existing.attempt_count,
+          last_error: existing.last_error,
+        })
+      }
     }
   }
 
@@ -845,12 +859,10 @@ export default function App() {
           endpoints={allAvailableEndpoints}
           user={user}
           bridgeToken={bridgeToken}
-          adminKey={adminKey}
           loading={endpointsLoading && panel === 'edit'}
           onClose={() => setPanel(null)}
           onSaveEdit={handleSaveEdit}
           onCreate={handleCreate}
-          onSaveAdminKey={saveAdminKey}
         />
       ) : null}
 

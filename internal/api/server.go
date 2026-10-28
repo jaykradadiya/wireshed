@@ -190,6 +190,7 @@ type Server struct {
 	mux           *http.ServeMux
 	waitersMu     sync.Mutex
 	waiters       map[uuid.UUID]chan bridge.AckFrame
+	wakeScheduler chan struct{}
 }
 
 type Options struct {
@@ -229,11 +230,22 @@ func NewServer(opts Options) *Server {
 		maxBodyBytes:  opts.MaxBodyBytes,
 		waiters:       make(map[uuid.UUID]chan bridge.AckFrame),
 		mux:           http.NewServeMux(),
+		wakeScheduler: make(chan struct{}, 1),
 	}
 	s.routes()
 	s.hub.SetAckHandler(s.handleAck)
 	s.hub.SetConnectHandler(s.handleBridgeConnect)
 	return s
+}
+
+func (s *Server) triggerScheduler() {
+	if s.wakeScheduler == nil {
+		return
+	}
+	select {
+	case s.wakeScheduler <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -243,7 +255,7 @@ func (s *Server) Handler() http.Handler {
 // RunDeliveryScheduler drives persisted retries while the browser bridge remains
 // the delivery transport. A due event remains queued if no receiver is online.
 func (s *Server) RunDeliveryScheduler(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		s.processDueDeliveries(ctx)
@@ -251,11 +263,12 @@ func (s *Server) RunDeliveryScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-s.wakeScheduler:
 		}
 	}
 }
 
-const staleForwardingTimeout = 2 * time.Minute
+const staleForwardingTimeout = 30 * time.Second
 
 func (s *Server) processDueDeliveries(ctx context.Context) {
 	if n, err := s.events.ReclaimStaleForwarding(ctx, staleForwardingTimeout); err != nil {
@@ -1947,8 +1960,12 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) bool {
+	return s.forwardEventWithOpts(ep, ev, false)
+}
+
+func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forceImmediate bool) bool {
 	ctx := context.Background()
-	if ep.StrictOrdering {
+	if ep.StrictOrdering && !forceImmediate {
 		hasOlder, err := s.events.HasOlderInFlight(ctx, ep.ID, ev.ReceivedAt)
 		if err != nil {
 			s.logger.Error("failed to check for older in-flight events", "error", err, "event_id", ev.ID)
@@ -2085,6 +2102,7 @@ func (s *Server) handleAck(ack bridge.AckFrame, forwardTo string) {
 		ForwardedAt:      updated.ForwardedAt,
 		LastError:        updated.LastError,
 	})
+	s.triggerScheduler()
 }
 
 func (s *Server) handleBridgeConnect(slug string) {
@@ -2530,6 +2548,7 @@ func (s *Server) handleCreateReplayJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"job": job})
+	s.triggerScheduler()
 }
 
 func (s *Server) handleListReplayJobs(w http.ResponseWriter, r *http.Request) {
@@ -2761,7 +2780,8 @@ func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {
 		"event_id": ev.ID.String(),
 		"status":   "replaying",
 	})
-	s.forwardEvent(ep, ev)
+	s.forwardEventWithOpts(ep, ev, true)
+	s.triggerScheduler()
 }
 
 func (s *Server) handleTestEvent(w http.ResponseWriter, r *http.Request) {

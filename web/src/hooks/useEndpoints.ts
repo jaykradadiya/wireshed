@@ -2,10 +2,8 @@ import useSWR from 'swr'
 import {
   createEndpoint,
   deleteEndpoint,
-  getAdminKey,
   listEndpoints,
   patchEndpoint,
-  setAdminKey,
 } from '../lib/api'
 import type { Endpoint } from '../types'
 
@@ -64,11 +62,6 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
     await mutate()
   }
 
-  function saveAdminKey(key: string) {
-    setAdminKey(key)
-    void mutate()
-  }
-
   return {
     endpoints: (data ?? []) as Endpoint[],
     error,
@@ -77,7 +70,5 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
     update,
     remove,
     mutate,
-    adminKey: getAdminKey(),
-    saveAdminKey,
   }
 }

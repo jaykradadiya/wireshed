@@ -4,14 +4,14 @@
 (() => {
   // Mark the document so the WireShed Web App can synchronously detect the extension
   try {
-    document.documentElement.setAttribute('data-wireshed-interceptor', '1.0.0')
+    document.documentElement.setAttribute('data-wireshed-interceptor', '1.1.0')
   } catch (_) {}
 
   // Dispatch an event in case the page is already listening
   try {
     window.dispatchEvent(
       new CustomEvent('wireshed:interceptor-ready', {
-        detail: { version: '1.0.0' },
+        detail: { version: '1.1.0' },
       })
     )
   } catch (_) {}
@@ -32,7 +32,7 @@
         {
           source: 'wireshed-interceptor',
           type: 'WIRESHED_PONG',
-          version: '1.0.0',
+          version: '1.1.0',
         },
         '*'
       )

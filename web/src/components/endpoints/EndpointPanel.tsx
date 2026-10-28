@@ -87,7 +87,6 @@ type Props = {
   endpoints?: readonly Endpoint[]
   user?: User | null
   bridgeToken: string
-  adminKey: string
   loading?: boolean
   onClose: () => void
   onSaveEdit: (input: SaveEditInput) => Promise<void>
@@ -99,7 +98,6 @@ type Props = {
     custom_response_code?: number
     custom_response_body?: string
   }) => Promise<void>
-  onSaveAdminKey: (key: string) => void
 }
 
 function forwardPresetValue(url: string): string {
@@ -120,12 +118,10 @@ export function EndpointPanel({
   endpoints = [],
   user = null,
   bridgeToken,
-  adminKey,
   loading = false,
   onClose,
   onSaveEdit,
   onCreate,
-  onSaveAdminKey,
 }: Props) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
@@ -146,7 +142,6 @@ export function EndpointPanel({
   const [retryInitial, setRetryInitial] = useState(String(DEFAULT_RETRY_INITIAL))
   const [retryMultiplier, setRetryMultiplier] = useState(String(DEFAULT_RETRY_MULTIPLIER))
   const [strictOrdering, setStrictOrdering] = useState(false)
-  const [keyDraft, setKeyDraft] = useState(adminKey)
   const [apiBaseDraft, setApiBaseDraft] = useState(getCustomApiBase())
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -161,7 +156,6 @@ export function EndpointPanel({
   useEffect(() => {
     setError(null)
     setBusy(false)
-    setKeyDraft(adminKey)
     setApiBaseDraft(getCustomApiBase())
     setEditTab('general')
     if (mode === 'edit' && endpoint) {
@@ -203,7 +197,7 @@ export function EndpointPanel({
       setRetryMultiplier(String(DEFAULT_RETRY_MULTIPLIER))
       setStrictOrdering(false)
     }
-  }, [mode, endpoint, bridgeToken, adminKey, user])
+  }, [mode, endpoint, bridgeToken, user])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -220,7 +214,6 @@ export function EndpointPanel({
     e.preventDefault()
     setError(null)
     if (mode === 'settings') {
-      onSaveAdminKey(keyDraft.trim())
       setCustomApiBase(apiBaseDraft.trim())
       onClose()
       return
@@ -347,30 +340,6 @@ export function EndpointPanel({
                           <FieldDescription>
                             Sign in to claim endpoints from this device into a permanent user account.
                           </FieldDescription>
-                        </Field>
-                      </FieldGroup>
-                    </CardContent>
-                  </Card>
-                  <Card size="sm">
-                    <CardHeader>
-                      <CardTitle>Master API key (Optional)</CardTitle>
-                      <CardDescription>
-                        <span className="typeset typeset-panel">
-                          Sent as <code>X-Admin-Key</code>. Used for backend CLI automations and scripts.
-                        </span>
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <FieldGroup>
-                        <Field>
-                          <FieldLabel htmlFor="admin-key">Admin API key</FieldLabel>
-                          <Input
-                            id="admin-key"
-                            className="font-mono text-xs"
-                            value={keyDraft}
-                            onChange={(e) => setKeyDraft(e.target.value)}
-                            placeholder="Optional master admin key"
-                          />
                         </Field>
                       </FieldGroup>
                     </CardContent>

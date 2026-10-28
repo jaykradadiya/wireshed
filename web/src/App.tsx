@@ -58,6 +58,7 @@ export default function App() {
   const [bridgeToken, setBridgeToken] = useState('')
   const [bridgeEnabled, setBridgeEnabled] = useState(true)
   const [forwarding, setForwarding] = useState(false)
+  const [replayingId, setReplayingId] = useState<string | null>(null)
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -573,6 +574,8 @@ export default function App() {
       setActionMessage(null)
       return
     }
+    if (replayingId) return
+    setReplayingId(eventId)
     clearAction()
     const existing = events.find((e) => e.id === eventId)
     applyUpdate({
@@ -599,6 +602,8 @@ export default function App() {
           last_error: existing.last_error,
         })
       }
+    } finally {
+      setReplayingId(null)
     }
   }
 
@@ -847,6 +852,7 @@ export default function App() {
             detailError={detailError}
             canReplay={canReplay}
             replayReason={replayReason}
+            replayingId={replayingId}
             onSelectEvent={setSelectedEventId}
             selectedId={selectedEventId}
             feedKey={slug}

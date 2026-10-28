@@ -2776,11 +2776,23 @@ func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if strings.TrimSpace(ep.ForwardTo) == "" {
+		writeError(w, http.StatusBadRequest, "forward_to is not configured for this endpoint")
+		return
+	}
+	if !s.hub.HasClients(ep.Slug) {
+		writeError(w, http.StatusConflict, "no bridge client connected — keep WireShed dashboard tab open")
+		return
+	}
+	sent := s.forwardEventWithOpts(ep, ev, true)
+	if !sent {
+		writeError(w, http.StatusConflict, "failed to dispatch to bridge client — check connection")
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]string{
 		"event_id": ev.ID.String(),
 		"status":   "replaying",
 	})
-	s.forwardEventWithOpts(ep, ev, true)
 	s.triggerScheduler()
 }
 

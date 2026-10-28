@@ -39,6 +39,7 @@ type Props = {
   detailError?: string | null
   canReplay: boolean
   replayReason: string
+  isReplaying?: boolean
   onReplay: () => void
 }
 
@@ -578,6 +579,7 @@ export function PayloadInspector({
   detailError,
   canReplay,
   replayReason,
+  isReplaying = false,
   onReplay,
 }: Props) {
   if (!item && loading) {
@@ -624,6 +626,7 @@ export function PayloadInspector({
       detailError={detailError}
       canReplay={canReplay}
       replayReason={replayReason}
+      isReplaying={isReplaying}
       onReplay={onReplay}
     />
   )
@@ -635,6 +638,7 @@ function PayloadInspectorBody({
   detailError,
   canReplay,
   replayReason,
+  isReplaying = false,
   onReplay,
 }: {
   item: WebhookEventView
@@ -642,6 +646,7 @@ function PayloadInspectorBody({
   detailError?: string | null
   canReplay: boolean
   replayReason: string
+  isReplaying?: boolean
   onReplay: () => void
 }) {
   const summaryAck = latestAck(item)
@@ -686,15 +691,19 @@ function PayloadInspectorBody({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!canReplay}
+                  disabled={!canReplay || isReplaying}
                   onClick={onReplay}
                   className="cursor-pointer gap-1.5 transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-                  <span>Replay to Localhost</span>
+                  {isReplaying ? (
+                    <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RotateCcwIcon className="size-3.5" aria-hidden="true" />
+                  )}
+                  <span>{isReplaying ? 'Replaying…' : 'Replay to Localhost'}</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{replayReason}</TooltipContent>
+              <TooltipContent>{isReplaying ? 'Forward in-flight to localhost' : replayReason}</TooltipContent>
             </Tooltip>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { InboxIcon } from 'lucide-react'
+import { InboxIcon, Loader2Icon } from 'lucide-react'
 import type { ForwardingStatus, WebhookEventView } from '../../types'
 import {
   attemptCapHint,
@@ -25,6 +25,7 @@ type Props = {
   onSelect: (id: string) => void
   canReplay: boolean
   replayReason: string
+  replayingId?: string | null
   onReplay: (id: string) => void
   onRemove: (id: string) => void
   flashingIds: ReadonlySet<string>
@@ -80,6 +81,7 @@ export function EventFeedTable({
   onSelect,
   canReplay,
   replayReason,
+  replayingId = null,
   onReplay,
   onRemove,
   flashingIds,
@@ -227,17 +229,24 @@ export function EventFeedTable({
                             type="button"
                             variant="outline"
                             size="xs"
-                            disabled={!canReplay}
+                            disabled={!canReplay || replayingId === row.event.id}
                             onClick={(e) => {
                               e.stopPropagation()
                               onReplay(row.event.id)
                             }}
-                            className="cursor-pointer transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
+                            className="cursor-pointer gap-1 transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-ring"
                           >
-                            Replay
+                            {replayingId === row.event.id ? (
+                              <>
+                                <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
+                                <span>Replaying…</span>
+                              </>
+                            ) : (
+                              'Replay'
+                            )}
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>{replayTip}</TooltipContent>
+                        <TooltipContent>{replayingId === row.event.id ? 'Replaying to forward target…' : replayTip}</TooltipContent>
                       </Tooltip>
                       <Tooltip>
                         <TooltipTrigger asChild>

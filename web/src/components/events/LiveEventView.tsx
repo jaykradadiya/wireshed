@@ -20,6 +20,7 @@ type Props = {
   onReplay: (eventId: string) => void
   onRemove: (eventId: string) => void
   feedKey: string | null
+  replayingId?: string | null
   hasMore?: boolean
   loadingMore?: boolean
   onLoadMore?: () => void
@@ -43,6 +44,7 @@ export function LiveEventView({
   onReplay,
   onRemove,
   feedKey,
+  replayingId = null,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -117,6 +119,7 @@ export function LiveEventView({
               onSelect={handleSelect}
               canReplay={canReplay}
               replayReason={replayReason}
+              replayingId={replayingId}
               onReplay={onReplay}
               onRemove={onRemove}
               flashingIds={flashingIds}
@@ -139,6 +142,7 @@ export function LiveEventView({
             detailError={detailError}
             canReplay={canReplay}
             replayReason={replayReason}
+            isReplaying={Boolean(replayingId && localSelected === replayingId)}
             onReplay={() => {
               if (localSelected) onReplay(localSelected)
             }}

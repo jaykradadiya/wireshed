@@ -64,6 +64,11 @@ export class BridgeClient {
   private handlers: BridgeHandlers
   private slug: string
   private token: string
+  private reconnectAttempts = 0
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private manualDisconnect = false
+  private boundOnline: (() => void) | null = null
+  private boundVisibility: (() => void) | null = null
 
   constructor(slug: string, token: string, handlers: BridgeHandlers) {
     this.slug = slug
@@ -72,23 +77,95 @@ export class BridgeClient {
   }
 
   connect(): void {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-      return
-    }
-    const ws = new WebSocket(bridgeWSURL(this.slug, this.token))
-    this.ws = ws
-    ws.onopen = () => this.handlers.onStatus?.(true)
-    ws.onclose = () => this.handlers.onStatus?.(false)
-    ws.onerror = () => this.handlers.onStatus?.(false)
-    ws.onmessage = (ev) => {
-      void this.handleMessage(String(ev.data))
-    }
+    this.manualDisconnect = false
+    this.attachListeners()
+    this.setupSocket()
   }
 
   disconnect(): void {
-    this.ws?.close()
-    this.ws = null
+    this.manualDisconnect = true
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.detachListeners()
+    if (this.ws) {
+      const socket = this.ws
+      this.ws = null
+      socket.close()
+    }
     this.handlers.onStatus?.(false)
+  }
+
+  private setupSocket(): void {
+    if (this.manualDisconnect) return
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return
+    }
+    try {
+      const ws = new WebSocket(bridgeWSURL(this.slug, this.token))
+      this.ws = ws
+      ws.onopen = () => {
+        this.reconnectAttempts = 0
+        this.handlers.onStatus?.(true)
+      }
+      ws.onclose = () => {
+        this.handlers.onStatus?.(false)
+        this.ws = null
+        this.scheduleReconnect()
+      }
+      ws.onerror = () => {
+        this.handlers.onStatus?.(false)
+      }
+      ws.onmessage = (ev) => {
+        void this.handleMessage(String(ev.data))
+      }
+    } catch {
+      this.handlers.onStatus?.(false)
+      this.scheduleReconnect()
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.manualDisconnect || this.reconnectTimer) return
+    const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts) + Math.random() * 500, 10000)
+    this.reconnectAttempts++
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      this.setupSocket()
+    }, delay)
+  }
+
+  private attachListeners(): void {
+    if (typeof window === 'undefined' || this.boundOnline) return
+    this.boundOnline = () => {
+      if (!this.manualDisconnect) {
+        this.reconnectAttempts = 0
+        this.setupSocket()
+      }
+    }
+    this.boundVisibility = () => {
+      if (document.visibilityState === 'visible' && !this.manualDisconnect) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          this.reconnectAttempts = 0
+          this.setupSocket()
+        }
+      }
+    }
+    window.addEventListener('online', this.boundOnline)
+    document.addEventListener('visibilitychange', this.boundVisibility)
+  }
+
+  private detachListeners(): void {
+    if (typeof window === 'undefined') return
+    if (this.boundOnline) {
+      window.removeEventListener('online', this.boundOnline)
+      this.boundOnline = null
+    }
+    if (this.boundVisibility) {
+      document.removeEventListener('visibilitychange', this.boundVisibility)
+      this.boundVisibility = null
+    }
   }
 
   setForwarding(enabled: boolean): void {

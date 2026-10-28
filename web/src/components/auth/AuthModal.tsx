@@ -101,7 +101,7 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md overflow-hidden">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20 shrink-0">
@@ -128,18 +128,20 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
         </DialogHeader>
 
         {user ? (
-          <div className="space-y-4 pt-1">
-            <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 shadow-xs">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="font-semibold text-foreground text-sm tracking-tight">{user.email}</div>
+          <div className="space-y-4 pt-1 min-w-0">
+            <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 shadow-xs min-w-0 overflow-hidden">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 min-w-0">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="font-semibold text-foreground text-sm tracking-tight break-all" title={user.email}>
+                    {user.email}
+                  </div>
                   <div className="text-xs text-muted-foreground tabular-nums">
                     Joined on {new Date(user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
                 </div>
                 <Badge
                   variant={user.role === 'super_admin' ? 'default' : 'secondary'}
-                  className="capitalize font-medium text-xs px-2.5 py-0.5 rounded-full"
+                  className="capitalize font-medium text-xs px-2.5 py-0.5 rounded-full shrink-0 self-start"
                 >
                   {user.role === 'super_admin' ? (
                     <span className="flex items-center gap-1.5">

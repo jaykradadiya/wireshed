@@ -243,8 +243,12 @@ func (c *Client) readPump() {
 	defer c.hub.unregister(c)
 	c.conn.SetReadLimit(1 << 20)
 	_ = c.conn.SetReadDeadline(time.Now().Add(PingInterval + PongWait))
+	// Do not extend read deadline on raw RFC 6455 Pong control frames because
+	// edge reverse proxies (Cloudflare/Render) synthesize Pongs at the edge even when
+	// the browser client is asleep or dead. Only real application-level frames
+	// (client:ping or event:ack) read in ReadMessage() extend the deadline.
 	c.conn.SetPongHandler(func(string) error {
-		return c.conn.SetReadDeadline(time.Now().Add(PingInterval + PongWait))
+		return nil
 	})
 	for {
 		_, data, err := c.conn.ReadMessage()

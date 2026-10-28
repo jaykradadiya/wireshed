@@ -2,6 +2,7 @@ package event_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/wireshed/wireshed/internal/endpoint"
@@ -95,5 +96,22 @@ func TestRecordAckAutoAttemptCap(t *testing.T) {
 	}
 	if replay.AttemptCount != 3 {
 		t.Fatalf("replay success want attempt_count=3, got %d", replay.AttemptCount)
+	}
+	timeline, err := events.ListTimeline(ctx, ev.ID)
+	if err != nil {
+		t.Fatalf("list timeline: %v", err)
+	}
+	var response event.TimelineEntry
+	for _, entry := range timeline {
+		if entry.Type == "response" {
+			response = entry
+		}
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(response.Metadata, &metadata); err != nil {
+		t.Fatalf("decode response metadata: %v", err)
+	}
+	if metadata["status_code"] != float64(200) || metadata["duration_ms"] != float64(5) {
+		t.Fatalf("response trace metadata = %v", metadata)
 	}
 }

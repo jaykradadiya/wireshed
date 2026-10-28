@@ -38,6 +38,7 @@ export function buildEventViews(
       endpoint_slug: endpointSlug,
       status_code: lastAck?.status_code ?? null,
       acks,
+      timeline: isSelected ? detail.timeline : [],
     }
   })
 }

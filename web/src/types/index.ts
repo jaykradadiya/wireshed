@@ -103,11 +103,22 @@ export interface WebhookEventView {
   endpoint_slug: string
   status_code: number | null
   acks: readonly TunnelAck[]
+  timeline: readonly EventTimelineEntry[]
 }
 
 export interface EventDetail {
   event: WebhookEvent
   attempts: EventAttempt[]
+  timeline: EventTimelineEntry[]
+}
+
+export interface EventTimelineEntry {
+  id: string
+  event_id: string
+  type: string
+  message?: string
+  metadata: Record<string, unknown>
+  created_at: string
 }
 
 export interface EndpointVolumeMetric {

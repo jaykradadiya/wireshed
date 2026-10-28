@@ -245,7 +245,11 @@ export async function listEvents(
 }
 
 export async function getEvent(id: string, slug?: string): Promise<EventDetail> {
-  return request(`/v1/events/${id}`, undefined, slug)
+  const [detail, trace] = await Promise.all([
+    request<Omit<EventDetail, 'timeline'>>(`/v1/events/${id}`, undefined, slug),
+    request<{ timeline: EventDetail['timeline'] }>(`/v1/events/${id}/timeline`, undefined, slug),
+  ])
+  return { ...detail, timeline: trace.timeline }
 }
 
 export async function replayEvent(id: string, slug?: string): Promise<{ event_id: string; status: string }> {

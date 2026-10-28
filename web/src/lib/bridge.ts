@@ -58,6 +58,16 @@ function resolveForwardURL(forwardTo: string): string {
   return forwardTo
 }
 
+function diagnosticTarget(raw: string): string {
+  try { return new URL(raw, window.location.origin).host } catch { return 'invalid target' }
+}
+
+function diagnosticError(raw?: string): string | undefined {
+  return raw?.replace(/https?:\/\/[^\s]+/g, (value) => {
+    try { return new URL(value).host } catch { return '[redacted URL]' }
+  })
+}
+
 export class BridgeClient {
   private ws: WebSocket | null = null
   private forwarding = false
@@ -112,17 +122,20 @@ export class BridgeClient {
       ws.onopen = () => {
         this.reconnectAttempts = 0
         this.handlers.onStatus?.(true)
+        console.info('[WireShed bridge] connected', { endpoint: this.slug })
         this.startHeartbeat()
         this.flushPendingAcks()
       }
       ws.onclose = () => {
         this.stopHeartbeat()
         this.handlers.onStatus?.(false)
+        console.warn('[WireShed bridge] disconnected', { endpoint: this.slug })
         this.ws = null
         this.scheduleReconnect()
       }
       ws.onerror = () => {
         this.handlers.onStatus?.(false)
+        console.error('[WireShed bridge] websocket error', { endpoint: this.slug })
       }
       ws.onmessage = (ev) => {
         void this.handleMessage(String(ev.data))
@@ -156,6 +169,7 @@ export class BridgeClient {
       if (ack) {
         try {
           this.ws.send(JSON.stringify(ack))
+          console.info('[WireShed bridge] queued acknowledgement sent', { event_id: ack.event_id, status_code: ack.status_code })
         } catch {
           this.pendingAcks.unshift(ack)
           break
@@ -175,7 +189,7 @@ export class BridgeClient {
   }
 
   private attachListeners(): void {
-    if (typeof window === 'undefined' || this.boundOnline) return
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof document === 'undefined' || this.boundOnline) return
     this.boundOnline = () => {
       if (!this.manualDisconnect) {
         this.reconnectAttempts = 0
@@ -223,6 +237,7 @@ export class BridgeClient {
     this.handlers.onFrame?.(frame)
     if (frame.type === 'event:dispatch') {
       const dispatch = frame as DispatchFrame
+      console.info('[WireShed bridge] dispatch received', { event_id: dispatch.event_id, method: dispatch.method })
       this.handlers.onDispatch?.(dispatch)
       if (!this.forwarding) {
         this.sendSkipAck(dispatch.event_id, 'local forwarding disabled')
@@ -251,6 +266,7 @@ export class BridgeClient {
 
   private async forward(frame: DispatchFrame): Promise<void> {
     const started = performance.now()
+    const target = diagnosticTarget(frame.forward_to)
     const headers = new Headers()
     for (const [k, v] of Object.entries(frame.headers ?? {})) {
       if (SKIP_FORWARD_HEADERS.has(k.toLowerCase())) {
@@ -266,11 +282,13 @@ export class BridgeClient {
 
     if (isInterceptorAvailable()) {
       try {
+        console.info('[WireShed bridge] forwarding via extension', { event_id: frame.event_id, target_host: target })
         const result = await forwardViaInterceptor(
           url,
           frame.method || 'POST',
           frame.headers,
-          frame.raw_body
+          frame.raw_body,
+          frame.event_id
         )
         const ack: AckFrame = {
           type: 'event:ack',
@@ -282,9 +300,14 @@ export class BridgeClient {
           error: result.error,
         }
         this.send(ack)
+        console.info('[WireShed bridge] extension response received', { event_id: frame.event_id, status_code: ack.status_code, duration_ms: ack.duration_ms, error: diagnosticError(ack.error) })
         return
-      } catch {
+      } catch (err) {
         // Fallback to in-browser fetch if extension communication failed
+        console.warn('[WireShed bridge] extension handoff failed; falling back to browser fetch', {
+          event_id: frame.event_id,
+          error: diagnosticError(err instanceof Error ? err.message : String(err)),
+        })
       }
     }
 
@@ -296,6 +319,7 @@ export class BridgeClient {
     const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null
     const timeoutId = abortCtrl ? setTimeout(() => abortCtrl.abort(), 15000) : null
     try {
+      console.info('[WireShed bridge] forwarding via browser fetch', { event_id: frame.event_id, target_host: target })
       const res = await fetch(url, {
         method: frame.method || 'POST',
         headers,
@@ -317,6 +341,7 @@ export class BridgeClient {
         duration_ms: Math.round(performance.now() - started),
       }
       this.send(ack)
+      console.info('[WireShed bridge] local response received', { event_id: frame.event_id, status_code: ack.status_code, duration_ms: ack.duration_ms })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'forward failed'
       const isTimeout = err instanceof Error && err.name === 'AbortError'
@@ -334,6 +359,7 @@ export class BridgeClient {
           : message,
       }
       this.send(ack)
+      console.warn('[WireShed bridge] local forward failed', { event_id: frame.event_id, target_host: target, duration_ms: ack.duration_ms, error: diagnosticError(ack.error) })
     } finally {
       if (timeoutId) clearTimeout(timeoutId)
     }
@@ -343,11 +369,13 @@ export class BridgeClient {
     if (this.ws?.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(payload))
+        console.info('[WireShed bridge] acknowledgement sent', { event_id: payload.event_id, status_code: payload.status_code })
         return
       } catch {
         // Fallback to queue if send throws
       }
     }
     this.pendingAcks.push(payload)
+    console.warn('[WireShed bridge] acknowledgement queued until bridge reconnects', { event_id: payload.event_id, status_code: payload.status_code })
   }
 }

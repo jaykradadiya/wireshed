@@ -59,6 +59,8 @@ func (h *fakeHub) SetAckHandler(fn bridge.AckHandler) { h.onAck = fn }
 
 func (h *fakeHub) SetConnectHandler(fn bridge.ConnectHandler) { h.onConnect = fn }
 
+func (h *fakeHub) SetDisconnectHandler(bridge.ConnectHandler) {}
+
 func (h *fakeHub) lastDispatch() (bridge.DispatchEvent, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

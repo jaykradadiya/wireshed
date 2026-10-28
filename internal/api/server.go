@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +24,8 @@ import (
 	"github.com/wireshed/wireshed/internal/config"
 	"github.com/wireshed/wireshed/internal/endpoint"
 	"github.com/wireshed/wireshed/internal/event"
-	"github.com/wireshed/wireshed/internal/metrics"
 	"github.com/wireshed/wireshed/internal/feedback"
+	"github.com/wireshed/wireshed/internal/metrics"
 	"github.com/wireshed/wireshed/internal/organization"
 )
 
@@ -71,10 +72,11 @@ type EventStore interface {
 	ListAttempts(ctx context.Context, eventID uuid.UUID) ([]event.Attempt, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	ListTimeline(ctx context.Context, eventID uuid.UUID) ([]event.TimelineEntry, error)
+	AddTimeline(ctx context.Context, eventID uuid.UUID, kind, message string, metadata any) error
 	SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filter event.SearchFilter) ([]event.Event, error)
 	ListDue(ctx context.Context, limit int) ([]event.Event, error)
 	DeadLetterExpired(ctx context.Context) (int64, error)
-	ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) (int64, error)
+	ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) ([]uuid.UUID, error)
 	HasOlderInFlight(ctx context.Context, endpointID uuid.UUID, before time.Time) (bool, error)
 	ListDeadLettered(ctx context.Context, endpointID uuid.UUID, limit, offset int) ([]event.Event, error)
 	CountDeadLettered(ctx context.Context, endpointID uuid.UUID) (int, error)
@@ -165,6 +167,7 @@ type Dispatcher interface {
 	ServeWS(w http.ResponseWriter, r *http.Request, slug, forwardTo string)
 	SetAckHandler(fn bridge.AckHandler)
 	SetConnectHandler(fn bridge.ConnectHandler)
+	SetDisconnectHandler(fn bridge.ConnectHandler)
 }
 
 type Pinger interface {
@@ -235,6 +238,7 @@ func NewServer(opts Options) *Server {
 	s.routes()
 	s.hub.SetAckHandler(s.handleAck)
 	s.hub.SetConnectHandler(s.handleBridgeConnect)
+	s.hub.SetDisconnectHandler(s.handleBridgeDisconnect)
 	return s
 }
 
@@ -271,10 +275,15 @@ func (s *Server) RunDeliveryScheduler(ctx context.Context) {
 const staleForwardingTimeout = 30 * time.Second
 
 func (s *Server) processDueDeliveries(ctx context.Context) {
-	if n, err := s.events.ReclaimStaleForwarding(ctx, staleForwardingTimeout); err != nil {
+	if ids, err := s.events.ReclaimStaleForwarding(ctx, staleForwardingTimeout); err != nil {
 		s.logger.Error("failed to reclaim stale forwarding events", "error", err)
-	} else if n > 0 {
-		s.logger.Info("reclaimed stale forwarding events", "count", n)
+	} else {
+		for _, id := range ids {
+			ev, err := s.events.GetByID(ctx, id)
+			if err == nil {
+				s.logger.Warn("stale delivery reclaimed", "event_id", id, "endpoint_id", ev.EndpointID)
+			}
+		}
 	}
 	if n, err := s.events.DeadLetterExpired(ctx); err != nil {
 		s.logger.Error("failed to expire delivery window", "error", err)
@@ -291,6 +300,7 @@ func (s *Server) processDueDeliveries(ctx context.Context) {
 		if err != nil || ep.IsPaused || !s.hub.HasClients(ep.Slug) {
 			continue
 		}
+		s.logger.Info("delivery retry due", "event_id", ev.ID, "endpoint_id", ep.ID, "attempt", ev.AttemptCount+1)
 		s.forwardEvent(ep, ev)
 	}
 	s.processReplayJobs(ctx)
@@ -326,6 +336,10 @@ func (s *Server) processReplayJobs(ctx context.Context) {
 			return
 		}
 		for _, ev := range batch {
+			if err := s.events.AddTimeline(ctx, ev.ID, "replay_requested", "Bulk replay job requested delivery", map[string]string{"job_id": job.ID.String()}); err != nil {
+				s.logger.Error("failed to record bulk replay request", "event_id", ev.ID, "job_id", job.ID, "error", err)
+			}
+			s.logger.Info("bulk replay dispatch", "event_id", ev.ID, "endpoint_id", ep.ID, "job_id", job.ID)
 			dispatchErr := ""
 			if !s.forwardEvent(ep, ev) {
 				dispatchErr = "no bridge clients connected or waiting for prior delivery"
@@ -1903,6 +1917,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to store event")
 		return
 	}
+	s.logger.Info("webhook received", "event_id", ev.ID, "endpoint_id", ep.ID, "method", ev.Method, "content_length", len(raw))
 	effectiveLimit := 100
 	if ep.MaxStoredEvents != nil && *ep.MaxStoredEvents > 0 {
 		effectiveLimit = *ep.MaxStoredEvents
@@ -1970,6 +1985,7 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 		if err != nil {
 			s.logger.Error("failed to check for older in-flight events", "error", err, "event_id", ev.ID)
 		} else if hasOlder {
+			s.logger.Info("delivery queued behind older event", "event_id", ev.ID, "endpoint_id", ep.ID)
 			if err := s.events.MarkQueued(ctx, ev.ID, "waiting for prior delivery (strict ordering)"); err != nil {
 				s.logger.Error("failed to mark queued", "error", err, "event_id", ev.ID)
 			}
@@ -1993,6 +2009,7 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 		})
 		return false
 	}
+	started := time.Now()
 	if err := s.events.MarkForwarding(ctx, ev.ID); err != nil {
 		s.logger.Error("failed to mark forwarding", "error", err, "event_id", ev.ID)
 	}
@@ -2016,6 +2033,7 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 		}
 		status = event.StatusQueued
 	}
+	s.logger.Info("bridge dispatch", "event_id", ev.ID, "endpoint_id", ep.ID, "target_host", diagnosticHost(ep.ForwardTo), "method", ev.Method, "sent", sent > 0, "duration_ms", time.Since(started).Milliseconds())
 	s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
 		EventID:          ev.ID,
 		ForwardingStatus: status,
@@ -2026,6 +2044,28 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 
 func strPtr(v string) *string {
 	return &v
+}
+
+func diagnosticHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+var diagnosticURL = regexp.MustCompile(`https?://[^\s]+`)
+
+func diagnosticError(raw string) string {
+	return diagnosticURL.ReplaceAllStringFunc(raw, func(value string) string {
+		trimmed := strings.TrimRight(value, ".,;:)")
+		suffix := value[len(trimmed):]
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			return "[redacted URL]" + suffix
+		}
+		return u.Hostname() + suffix
+	})
 }
 
 func (s *Server) registerWaiter(eventID uuid.UUID) chan bridge.AckFrame {
@@ -2094,6 +2134,10 @@ func (s *Server) handleAck(ack bridge.AckFrame, forwardTo string) {
 		s.logger.Error("failed to record ack", "error", err, "event_id", ack.EventID)
 		return
 	}
+	s.logger.Info("delivery acknowledgement", "event_id", ack.EventID, "endpoint_id", ep.ID, "target_host", diagnosticHost(forwardTo), "status_code", ack.StatusCode, "forwarding_status", updated.ForwardingStatus, "duration_ms", ack.DurationMs, "error", diagnosticError(ack.Error))
+	if updated.NextAttemptAt != nil {
+		s.logger.Info("delivery retry scheduled", "event_id", ack.EventID, "endpoint_id", ep.ID, "next_attempt_at", updated.NextAttemptAt)
+	}
 	s.deliverWaiter(ack)
 	s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
 		EventID:          updated.ID,
@@ -2112,6 +2156,7 @@ func (s *Server) handleBridgeConnect(slug string) {
 	if err != nil {
 		return
 	}
+	s.logger.Info("bridge connected", "endpoint_id", ep.ID, "slug", ep.Slug)
 	pending, err := s.events.ListPendingForEndpoint(ctx, ep.ID, event.DefaultReconnectFlushLimit)
 	if err != nil {
 		s.logger.Error("failed to list pending events", "error", err)
@@ -2120,6 +2165,16 @@ func (s *Server) handleBridgeConnect(slug string) {
 	for _, ev := range pending {
 		s.forwardEvent(ep, ev)
 	}
+}
+
+func (s *Server) handleBridgeDisconnect(slug string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ep, err := s.endpoints.GetBySlug(ctx, slug)
+	if err != nil {
+		return
+	}
+	s.logger.Info("bridge client disconnected", "endpoint_id", ep.ID, "slug", ep.Slug, "another_client_connected", s.hub.HasClients(slug))
 }
 
 func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
@@ -2779,6 +2834,10 @@ func (s *Server) handleReplayEvent(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(ep.ForwardTo) == "" {
 		writeError(w, http.StatusBadRequest, "forward_to is not configured for this endpoint")
 		return
+	}
+	s.logger.Info("manual replay requested", "event_id", ev.ID, "endpoint_id", ep.ID, "target_host", diagnosticHost(ep.ForwardTo))
+	if err := s.events.AddTimeline(r.Context(), ev.ID, "replay_requested", "Manual replay requested", nil); err != nil {
+		s.logger.Error("failed to record manual replay request", "event_id", ev.ID, "error", err)
 	}
 	if !s.hub.HasClients(ep.Slug) {
 		writeError(w, http.StatusConflict, "no bridge client connected — keep WireShed dashboard tab open")

@@ -169,21 +169,26 @@ export function useEventDetail(id: string | null, slug?: string | null) {
     }
     let cancelled = false
     setLoading(true)
-    void getEvent(id, slug ?? undefined)
-      .then((d) => {
-        if (!cancelled) {
-          setDetail(d)
-          setError(null)
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'failed')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    const refresh = () => {
+      void getEvent(id, slug ?? undefined)
+        .then((d) => {
+          if (!cancelled) {
+            setDetail(d)
+            setError(null)
+          }
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) setError(e instanceof Error ? e.message : 'failed')
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }
+    refresh()
+    const timer = setInterval(refresh, 3000)
     return () => {
       cancelled = true
+      clearInterval(timer)
     }
   }, [id, slug])
 

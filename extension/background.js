@@ -33,6 +33,16 @@ let stats = {
 
 let recentLogs = []
 
+function diagnosticTarget(raw) {
+  try { return new URL(raw).host } catch { return 'invalid target' }
+}
+
+function diagnosticError(raw) {
+  return String(raw || '').replace(/https?:\/\/[^\s]+/g, (value) => {
+    try { return new URL(value).host } catch { return '[redacted URL]' }
+  })
+}
+
 function restorePersisted() {
   if (chrome.storage?.local) {
     chrome.storage.local.get(['wireshed_stats', 'wireshed_recent_logs'], (data) => {
@@ -121,8 +131,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === 'forward') {
     const payload = message.payload || {}
-    const { url, method = 'POST', headers = {}, raw_body } = payload
+    const { url, method = 'POST', headers = {}, raw_body, event_id } = payload
     const started = performance.now()
+    const targetHost = diagnosticTarget(url || '')
+    console.info('[WireShed Interceptor] forwarding started', { event_id, method, target_host: targetHost })
 
     if (!url) {
       sendResponse({
@@ -188,6 +200,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         recentLogs.unshift({
           id: Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+          event_id,
           timestamp: new Date().toISOString(),
           method,
           url,
@@ -200,6 +213,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         })
         if (recentLogs.length > 15) recentLogs.length = 15
         persistState()
+        console.info('[WireShed Interceptor] local response received', { event_id, target_host: targetHost, status_code: res.status, duration_ms: duration })
 
         sendResponse({
           status_code: res.status,
@@ -226,6 +240,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         recentLogs.unshift({
           id: Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+          event_id,
           timestamp: new Date().toISOString(),
           method,
           url,
@@ -238,6 +253,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         })
         if (recentLogs.length > 15) recentLogs.length = 15
         persistState()
+        console.warn('[WireShed Interceptor] local forward failed', { event_id, target_host: targetHost, duration_ms: duration, error: diagnosticError(errorMsg) })
 
         sendResponse({
           status_code: 0,

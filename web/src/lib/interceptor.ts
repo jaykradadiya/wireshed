@@ -100,6 +100,7 @@ export async function forwardViaInterceptor(
   method: string,
   headers: Record<string, string> | undefined,
   rawBody: string | undefined,
+  eventId: string,
   timeoutMs = 15000
 ): Promise<InterceptorForwardResult> {
   ensureListener()
@@ -128,6 +129,7 @@ export async function forwardViaInterceptor(
         source: 'wireshed-web',
         type: 'WIRESHED_FORWARD_REQUEST',
         correlationId,
+        event_id: eventId,
         payload: {
           url,
           method,

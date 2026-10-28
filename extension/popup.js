@@ -29,8 +29,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const pingFeedback = document.getElementById('ping-feedback')
   const logList = document.getElementById('log-list')
   const btnClear = document.getElementById('btn-clear')
+  const btnCopyLogs = document.getElementById('btn-copy-logs')
 
   let currentTargetUrl = ''
+  let currentLogs = []
+  let currentStats = {}
 
   function formatRelative(iso) {
     if (!iso) return ''
@@ -50,6 +53,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function diagnosticHost(rawUrl) {
+    try { return new URL(rawUrl).host } catch { return 'unknown target' }
+  }
+
+  function safeError(raw) {
+    return String(raw || '').replace(/https?:\/\/[^\s]+/g, (value) => {
+      try { return new URL(value).host } catch { return '[redacted URL]' }
+    })
+  }
+
   function generateCurl(item) {
     let curl = `curl -X ${item.method || 'POST'} '${item.url}'`
     if (item.headers && typeof item.headers === 'object') {
@@ -66,6 +79,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function render(stats, logs) {
+    currentStats = stats || {}
+    currentLogs = Array.isArray(logs) ? logs : []
     const total = stats.forwardCount || 0
     const errs = stats.errorCount || 0
     const succ = stats.successCount || 0
@@ -154,6 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
           </div>
           <div class="log-details">
+            ${item.event_id ? `<div class="detail-section"><div class="detail-label">WireShed Event ID</div><div class="code-box">${item.event_id}</div></div>` : ''}
             ${item.error ? `<div class="detail-section error-banner">⚠ ${item.error}</div>` : ''}
             <div class="detail-section">
               <div class="detail-label">
@@ -212,6 +228,31 @@ document.addEventListener('DOMContentLoaded', () => {
         logList.appendChild(itemEl)
       })
     }
+  }
+
+  if (btnCopyLogs) {
+    btnCopyLogs.addEventListener('click', async () => {
+      const lines = [
+        'WireShed Interceptor diagnostics (request bodies and headers omitted)',
+        `Captured: ${currentStats.forwardCount || 0} · Success: ${currentStats.successCount || 0} · Errors: ${currentStats.errorCount || 0}`,
+        ...currentLogs.map((item) => [
+          item.timestamp || 'unknown time',
+          `event_id=${item.event_id || 'not available'}`,
+          `${item.method || 'POST'} ${diagnosticHost(item.url || '')}`,
+          `status=${item.status_code ?? 0}`,
+          `duration_ms=${item.duration_ms ?? 0}`,
+          item.error ? `error=${safeError(item.error)}` : '',
+        ].filter(Boolean).join(' | ')),
+      ]
+      const originalText = btnCopyLogs.textContent
+      try {
+        await navigator.clipboard.writeText(lines.join('\n'))
+        btnCopyLogs.textContent = 'Copied!'
+      } catch {
+        btnCopyLogs.textContent = 'Copy failed'
+      }
+      setTimeout(() => { btnCopyLogs.textContent = originalText }, 1500)
+    })
   }
 
   function loadData() {

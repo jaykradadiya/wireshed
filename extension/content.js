@@ -2,6 +2,9 @@
 // Bridges communication between WireShed Web App and the Extension Background Service Worker
 
 (() => {
+  const diagnosticError = (raw) => String(raw || '').replace(/https?:\/\/[^\s]+/g, (value) => {
+    try { return new URL(value).host } catch { return '[redacted URL]' }
+  })
   // Mark the document so the WireShed Web App can synchronously detect the extension
   try {
     document.documentElement.setAttribute('data-wireshed-interceptor', '1.1.0')
@@ -40,6 +43,11 @@
     }
 
     if (type === 'WIRESHED_FORWARD_REQUEST') {
+      console.info('[WireShed Interceptor] forwarding request received', {
+        event_id: payload?.event_id,
+        method: payload?.method,
+        target_host: (() => { try { return new URL(payload?.url).host } catch { return 'invalid target' } })(),
+      })
       chrome.runtime.sendMessage(
         { action: 'forward', payload },
         (response) => {
@@ -54,6 +62,13 @@
                   error: lastError ? lastError.message || 'Extension runtime communication failed' : 'Extension runtime returned empty response',
                 }
               : response
+
+          console.info('[WireShed Interceptor] forwarding response handed to dashboard', {
+            event_id: payload?.event_id,
+            status_code: resp.status_code,
+            duration_ms: resp.duration_ms,
+            error: diagnosticError(resp.error),
+          })
 
           window.postMessage(
             {

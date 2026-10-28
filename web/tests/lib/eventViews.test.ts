@@ -47,11 +47,23 @@ describe('eventViews', () => {
           attempted_at: '2026-01-01T00:00:01Z',
         },
       ],
+      timeline: [
+        {
+          id: 't1',
+          event_id: 'e1',
+          type: 'response',
+          message: 'Local receiver responded',
+          metadata: { status_code: 201, duration_ms: 9 },
+          created_at: '2026-01-01T00:00:01Z',
+        },
+      ],
     }
     const views = buildEventViews([baseEvent, other], 'demo', detail)
     expect(views[0]?.acks).toHaveLength(1)
     expect(views[0]?.status_code).toBe(201)
+    expect(views[0]?.timeline).toHaveLength(1)
     expect(views[1]?.acks).toHaveLength(0)
+    expect(views[1]?.timeline).toHaveLength(0)
     expect(views[1]?.status_code).toBeNull()
   })
 })

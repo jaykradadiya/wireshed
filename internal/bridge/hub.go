@@ -89,12 +89,13 @@ func (c *Client) closeSend() {
 }
 
 type Hub struct {
-	mu        sync.RWMutex
-	clients   map[string]map[*Client]struct{}
-	upgrader  websocket.Upgrader
-	logger    *slog.Logger
-	onAck     AckHandler
-	onConnect ConnectHandler
+	mu           sync.RWMutex
+	clients      map[string]map[*Client]struct{}
+	upgrader     websocket.Upgrader
+	logger       *slog.Logger
+	onAck        AckHandler
+	onConnect    ConnectHandler
+	onDisconnect ConnectHandler
 }
 
 func NewHub(logger *slog.Logger, allowedOrigin string) *Hub {
@@ -117,6 +118,10 @@ func (h *Hub) SetAckHandler(fn AckHandler) {
 
 func (h *Hub) SetConnectHandler(fn ConnectHandler) {
 	h.onConnect = fn
+}
+
+func (h *Hub) SetDisconnectHandler(fn ConnectHandler) {
+	h.onDisconnect = fn
 }
 
 func (h *Hub) HasClients(slug string) bool {
@@ -227,8 +232,10 @@ func (h *Hub) register(c *Client) {
 }
 
 func (h *Hub) unregister(c *Client) {
+	removed := false
 	h.mu.Lock()
 	if set, ok := h.clients[c.slug]; ok {
+		_, removed = set[c]
 		delete(set, c)
 		if len(set) == 0 {
 			delete(h.clients, c.slug)
@@ -237,6 +244,9 @@ func (h *Hub) unregister(c *Client) {
 	h.mu.Unlock()
 	c.closeSend()
 	_ = c.conn.Close()
+	if removed && h.onDisconnect != nil {
+		h.onDisconnect(c.slug)
+	}
 }
 
 func (c *Client) readPump() {

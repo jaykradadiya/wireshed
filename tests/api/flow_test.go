@@ -159,6 +159,19 @@ func TestEndpointCRUDAndIngestFlows(t *testing.T) {
 	if env.hub.dispatchCount() < 2 {
 		t.Fatalf("replay should dispatch again, count=%d", env.hub.dispatchCount())
 	}
+	timeline, err := env.events.ListTimeline(ctx, eventID)
+	if err != nil {
+		t.Fatalf("list replay timeline: %v", err)
+	}
+	foundReplay := false
+	for _, entry := range timeline {
+		if entry.Type == "replay_requested" {
+			foundReplay = true
+		}
+	}
+	if !foundReplay {
+		t.Fatal("manual replay should be recorded in the event timeline")
+	}
 
 	testRes := env.adminReq(t, http.MethodPost, "/v1/endpoints/demo-flow/test", nil)
 	defer testRes.Body.Close()

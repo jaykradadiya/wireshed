@@ -282,6 +282,7 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 		strings.HasPrefix(in.Error, "forward_to not set")
 	failed := in.Error != "" || in.StatusCode >= 400 || in.StatusCode == 0
 	outcomeStatus := StatusForwarded
+	ackMetadata := map[string]any{"status_code": in.StatusCode, "duration_ms": in.DurationMs}
 	if failed {
 		lastErr := in.Error
 		if lastErr == "" {
@@ -367,9 +368,9 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 		if outcomeStatus == StatusDeadLettered {
 			message = "Delivery moved to dead letter"
 		}
-		_ = s.appendTimeline(ctx, in.EventID, strings.ToLower(outcomeStatus), message, nil)
+		_ = s.appendTimeline(ctx, in.EventID, strings.ToLower(outcomeStatus), message, ackMetadata)
 	} else {
-		_ = s.appendTimeline(ctx, in.EventID, "response", "Local receiver responded", nil)
+		_ = s.appendTimeline(ctx, in.EventID, "response", "Local receiver responded", ackMetadata)
 	}
 	return s.GetByID(ctx, in.EventID)
 }
@@ -501,7 +502,7 @@ func (s *Store) HasOlderInFlight(ctx context.Context, endpointID uuid.UUID, befo
 // ReclaimStaleForwarding flips events stuck in FORWARDING for longer than
 // olderThan back to QUEUED, so a dead browser tab can't wedge a strictly
 // ordered endpoint (or simply stall non-ordered deliveries) forever.
-func (s *Store) ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) (int64, error) {
+func (s *Store) ReclaimStaleForwarding(ctx context.Context, olderThan time.Duration) ([]uuid.UUID, error) {
 	rows, err := s.pool.Query(ctx, `
 		UPDATE webhook_events
 		SET forwarding_status = $1
@@ -510,24 +511,24 @@ func (s *Store) ReclaimStaleForwarding(ctx context.Context, olderThan time.Durat
 		RETURNING id
 	`, StatusQueued, StatusForwarding, fmt.Sprintf("%d seconds", int(olderThan.Seconds())))
 	if err != nil {
-		return 0, fmt.Errorf("failed to reclaim stale forwarding events: %w", err)
+		return nil, fmt.Errorf("failed to reclaim stale forwarding events: %w", err)
 	}
 	defer rows.Close()
 	var ids []uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
 		if err := rows.Scan(&id); err != nil {
-			return 0, err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, id := range ids {
 		_ = s.appendTimeline(ctx, id, "reclaimed", "Stale forwarding attempt reclaimed for redelivery", nil)
 	}
-	return int64(len(ids)), nil
+	return ids, nil
 }
 
 func (s *Store) DeadLetterExpired(ctx context.Context) (int64, error) {
@@ -914,6 +915,10 @@ func (s *Store) ListTimeline(ctx context.Context, eventID uuid.UUID) ([]Timeline
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) AddTimeline(ctx context.Context, eventID uuid.UUID, kind, message string, metadata any) error {
+	return s.appendTimeline(ctx, eventID, kind, message, metadata)
 }
 
 func (s *Store) appendTimeline(ctx context.Context, eventID uuid.UUID, kind, message string, metadata any) error {

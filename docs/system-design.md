@@ -31,6 +31,10 @@ Dashboard opens `GET /v1/bridge?slug=&token=`. When local forwarding is enabled,
 
 CORS and Private Network Access must allow the WireShed origin on the local API.
 
+### Forwarding diagnostics
+
+Use the event ID from the dashboard’s **Delivery → Forwarding trace** to correlate the dashboard browser console, the Interceptor service worker console (`chrome://extensions` → WireShed Interceptor → **Inspect views: service worker**), and backend logs. For Docker Compose, follow backend logs with `docker compose logs -f server`. The extension popup also lists recent local requests with their event IDs.
+
 ## Queue / retry
 
 Events are never deleted because localhost failed. On bridge reconnect, server re-dispatches pending `QUEUED`/`FAILED`/`FORWARDING` events with `attempt_count < 2` (batched). After two automatic failures an event stays `FAILED` until an operator uses Replay.

@@ -57,8 +57,9 @@ document.addEventListener('DOMContentLoaded', () => {
         curl += ` \\\n  -H '${k}: ${v}'`
       }
     }
-    if (item.body_preview) {
-      const escaped = item.body_preview.replace(/'/g, "'\\''")
+    const payload = item.body || item.body_preview || ''
+    if (payload) {
+      const escaped = payload.replace(/'/g, "'\\''")
       curl += ` \\\n  --data '${escaped}'`
     }
     return curl
@@ -126,11 +127,12 @@ document.addEventListener('DOMContentLoaded', () => {
           : '(No custom headers)'
 
         let formattedBody = '(Empty body)'
-        if (item.body_preview) {
+        const fullPayload = item.body || item.body_preview || ''
+        if (fullPayload) {
           try {
-            formattedBody = JSON.stringify(JSON.parse(item.body_preview), null, 2)
+            formattedBody = JSON.stringify(JSON.parse(fullPayload), null, 2)
           } catch {
-            formattedBody = item.body_preview
+            formattedBody = fullPayload
           }
         }
 
@@ -168,7 +170,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div class="detail-section">
               <div class="detail-label">
-                <span>Payload Body Preview</span>
+                <span>Payload Body</span>
                 <button class="btn-copy btn-copy-body">Copy Body</button>
               </div>
               <div class="code-box">${formattedBody}</div>
@@ -198,7 +200,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const copyBodyBtn = itemEl.querySelector('.btn-copy-body')
         copyBodyBtn?.addEventListener('click', (e) => {
           e.stopPropagation()
-          navigator.clipboard.writeText(item.body_preview || '').then(() => {
+          const payloadToCopy = item.body || item.body_preview || ''
+          navigator.clipboard.writeText(payloadToCopy).then(() => {
             copyBodyBtn.textContent = 'Copied!'
             setTimeout(() => {
               copyBodyBtn.textContent = 'Copy Body'

@@ -152,7 +152,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       raw_body !== undefined &&
       raw_body !== null
 
-    const bodyPreview = typeof raw_body === 'string' ? raw_body.slice(0, 4000) : ''
+    const bodyStr = typeof raw_body === 'string' ? raw_body : (raw_body ? String(raw_body) : '')
+    // Store full body for inspection/copying (capped at 500kB to protect memory)
+    const bodyStored = bodyStr.length > 500000 ? bodyStr.slice(0, 500000) : bodyStr
+    const bodyPreview = bodyStr.length > 4000 ? bodyStr.slice(0, 4000) : bodyStr
 
     const abortCtrl = new AbortController()
     const timeoutId = setTimeout(() => abortCtrl.abort(), 15000)
@@ -191,6 +194,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           status_code: res.status,
           duration_ms: duration,
           headers,
+          body: bodyStored,
           body_preview: bodyPreview,
           error: '',
         })
@@ -228,6 +232,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           status_code: 0,
           duration_ms: duration,
           headers,
+          body: bodyStored,
           body_preview: bodyPreview,
           error: errorMsg,
         })

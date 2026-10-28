@@ -5,7 +5,8 @@
   "description": "Bypasses browser CORS and Private Network Access limitations for WireShed webhook forwarding.",
   "permissions": [
     "declarativeNetRequest",
-    "storage"
+    "storage",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "<all_urls>"

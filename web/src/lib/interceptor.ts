@@ -35,7 +35,17 @@ function ensureListener(): void {
       if (pending) {
         clearTimeout(pending.timer)
         pendingRequests.delete(correlationId)
-        pending.resolve(response as InterceptorForwardResult)
+        const safeResponse: InterceptorForwardResult =
+          response && typeof response === 'object'
+            ? (response as InterceptorForwardResult)
+            : {
+                status_code: 0,
+                headers: {},
+                body: '',
+                duration_ms: 0,
+                error: 'Extension runtime returned an empty response',
+              }
+        pending.resolve(safeResponse)
       }
     }
   })

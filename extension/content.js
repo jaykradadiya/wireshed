@@ -44,15 +44,16 @@
         { action: 'forward', payload },
         (response) => {
           const lastError = chrome.runtime.lastError
-          const resp = lastError
-            ? {
-                status_code: 0,
-                headers: {},
-                body: '',
-                duration_ms: 0,
-                error: lastError.message || 'Extension runtime communication failed',
-              }
-            : response
+          const resp =
+            lastError || !response
+              ? {
+                  status_code: 0,
+                  headers: {},
+                  body: '',
+                  duration_ms: 0,
+                  error: lastError ? lastError.message || 'Extension runtime communication failed' : 'Extension runtime returned empty response',
+                }
+              : response
 
           window.postMessage(
             {

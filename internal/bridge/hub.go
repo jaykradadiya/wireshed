@@ -14,7 +14,7 @@ import (
 const (
 	OutboundBufferSize = 256
 	PingInterval       = 30 * time.Second
-	PongWait           = 10 * time.Second
+	PongWait           = 30 * time.Second
 	WriteWait          = 10 * time.Second
 	FrameTypeDispatch  = "event:dispatch"
 	FrameTypeAck       = "event:ack"
@@ -251,11 +251,23 @@ func (c *Client) readPump() {
 		if err != nil {
 			return
 		}
-		var ack AckFrame
-		if err := json.Unmarshal(data, &ack); err != nil {
+		_ = c.conn.SetReadDeadline(time.Now().Add(PingInterval + PongWait))
+		var rawFrame struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(data, &rawFrame); err != nil {
 			continue
 		}
-		if ack.Type != FrameTypeAck {
+		if rawFrame.Type == "client:ping" {
+			pong, _ := json.Marshal(map[string]string{"type": "server:pong"})
+			c.sendFrame(pong)
+			continue
+		}
+		if rawFrame.Type != FrameTypeAck {
+			continue
+		}
+		var ack AckFrame
+		if err := json.Unmarshal(data, &ack); err != nil {
 			continue
 		}
 		if c.hub.onAck != nil {

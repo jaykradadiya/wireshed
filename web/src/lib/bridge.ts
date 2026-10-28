@@ -66,6 +66,8 @@ export class BridgeClient {
   private token: string
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  private pendingAcks: AckFrame[] = []
   private manualDisconnect = false
   private boundOnline: (() => void) | null = null
   private boundVisibility: (() => void) | null = null
@@ -84,6 +86,8 @@ export class BridgeClient {
 
   disconnect(): void {
     this.manualDisconnect = true
+    this.stopHeartbeat()
+    this.pendingAcks = []
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -108,8 +112,11 @@ export class BridgeClient {
       ws.onopen = () => {
         this.reconnectAttempts = 0
         this.handlers.onStatus?.(true)
+        this.startHeartbeat()
+        this.flushPendingAcks()
       }
       ws.onclose = () => {
+        this.stopHeartbeat()
         this.handlers.onStatus?.(false)
         this.ws = null
         this.scheduleReconnect()
@@ -123,6 +130,37 @@ export class BridgeClient {
     } catch {
       this.handlers.onStatus?.(false)
       this.scheduleReconnect()
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat()
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'client:ping' }))
+      }
+    }, 15000)
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+  }
+
+  private flushPendingAcks(): void {
+    if (this.ws?.readyState !== WebSocket.OPEN) return
+    while (this.pendingAcks.length > 0) {
+      const ack = this.pendingAcks.shift()
+      if (ack) {
+        try {
+          this.ws.send(JSON.stringify(ack))
+        } catch {
+          this.pendingAcks.unshift(ack)
+          break
+        }
+      }
     }
   }
 
@@ -177,6 +215,9 @@ export class BridgeClient {
     try {
       frame = JSON.parse(raw) as BridgeFrame
     } catch {
+      return
+    }
+    if (frame.type === 'server:pong') {
       return
     }
     this.handlers.onFrame?.(frame)
@@ -300,7 +341,13 @@ export class BridgeClient {
 
   private send(payload: AckFrame): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(payload))
+      try {
+        this.ws.send(JSON.stringify(payload))
+        return
+      } catch {
+        // Fallback to queue if send throws
+      }
     }
+    this.pendingAcks.push(payload)
   }
 }

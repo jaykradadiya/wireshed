@@ -11,7 +11,7 @@ export function useWorkspaceMembers(workspaceId: string | null) {
   const { data, error, isLoading, mutate } = useSWR(
     workspaceId ? ['workspace-members', workspaceId] : null,
     () => listWorkspaceMembers(workspaceId as string),
-    { refreshInterval: 15000 },
+    { revalidateOnFocus: true },
   )
 
   async function setRole(userId: string, role: WorkspaceRole) {

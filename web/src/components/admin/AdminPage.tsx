@@ -234,7 +234,7 @@ export function AdminPage({ user, onClose, onImpersonateSuccess, initialTab = 'm
           {/* Live System Indicator */}
           <div className="hidden md:inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 font-mono text-xs font-medium text-emerald-700 shadow-xs dark:text-emerald-400">
             <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden="true">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="absolute inline-flex size-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
             </span>
             <span>Go 1.22 Online</span>

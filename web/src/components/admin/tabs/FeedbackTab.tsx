@@ -56,6 +56,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { toast } from 'sonner'
+import { Kbd } from '@/components/ui/kbd'
 
 const STATUS_CONFIG: Record<
   FeedbackStatus,
@@ -285,6 +286,10 @@ export function FeedbackTab() {
             <div className="relative flex-1 min-w-[200px] max-w-sm">
               <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" aria-hidden="true" />
               <Input
+                name="feedback-search"
+                aria-label="Search title, description, email"
+                autoComplete="off"
+                spellCheck={false}
                 placeholder="Search title, description, email…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -614,9 +619,12 @@ export function FeedbackTab() {
                   variant="outline"
                   size="sm"
                   onClick={() => setSelectedItem(null)}
-                  className="text-xs cursor-pointer"
+                  className="text-xs cursor-pointer gap-2 inline-flex items-center"
                 >
-                  Cancel
+                  <span>Cancel</span>
+                  <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                    Esc
+                  </Kbd>
                 </Button>
                 <Button
                   type="button"
@@ -646,8 +654,11 @@ export function FeedbackTab() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="pt-2">
-            <AlertDialogCancel disabled={deleting} className="cursor-pointer">
-              Cancel
+            <AlertDialogCancel disabled={deleting} className="cursor-pointer gap-2 inline-flex items-center">
+              <span>Cancel</span>
+              <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                Esc
+              </Kbd>
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"

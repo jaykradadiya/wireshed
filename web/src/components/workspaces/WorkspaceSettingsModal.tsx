@@ -319,11 +319,14 @@ export function WorkspaceSettingsModal({
 
                 <FieldGroup className="gap-4">
                   <Field>
-                    <FieldLabel className="text-xs font-medium">Workspace Name</FieldLabel>
+                    <FieldLabel htmlFor="ws-name" className="text-xs font-medium">Workspace Name</FieldLabel>
                     <Input
+                      id="ws-name"
+                      name="workspace-name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g. Production, Staging, QA"
+                      autoComplete="off"
                       disabled={!canManageMembers}
                       className="h-9 rounded-xl text-xs"
                     />
@@ -363,7 +366,11 @@ export function WorkspaceSettingsModal({
                     </div>
                     <div className="pt-2">
                       <Input
+                        id="ws-retention-hours"
+                        name="retention-hours"
                         type="number"
+                        inputMode="numeric"
+                        aria-label="Custom retention hours"
                         min="1"
                         value={retentionHours}
                         onChange={(e) => setRetentionHours(e.target.value)}
@@ -688,11 +695,15 @@ export function WorkspaceSettingsModal({
 
                   <FieldGroup className="gap-3.5">
                     <Field>
-                      <FieldLabel className="text-xs font-medium">Token Name / Description</FieldLabel>
+                      <FieldLabel htmlFor="ws-token-name" className="text-xs font-medium">Token Name / Description</FieldLabel>
                       <Input
+                        id="ws-token-name"
+                        name="token-name"
                         value={tokenName}
                         onChange={(e) => setTokenName(e.target.value)}
                         placeholder="e.g. github-ci-sync, cli-local-bridge"
+                        autoComplete="off"
+                        spellCheck={false}
                         className="h-9 rounded-xl text-xs"
                       />
                     </Field>

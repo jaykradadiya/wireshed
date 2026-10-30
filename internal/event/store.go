@@ -315,7 +315,14 @@ func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
 			attemptNumber = currentAttempts + 1
 			delay := time.Duration(delaySeconds) * time.Second
 			if attemptNumber > 1 && in.RetryBackoffMultiplier > 1 {
-				delay = time.Duration(float64(delay) * math.Pow(in.RetryBackoffMultiplier, float64(attemptNumber-1)))
+				multiplier := math.Pow(in.RetryBackoffMultiplier, float64(attemptNumber-1))
+				if multiplier > 86400 {
+					multiplier = 86400
+				}
+				delay = time.Duration(float64(delay) * multiplier)
+			}
+			if delay > 24*time.Hour || delay <= 0 {
+				delay = 24 * time.Hour
 			}
 			if attemptNumber < maxAttempts {
 				status = StatusRetryScheduled
@@ -951,7 +958,7 @@ func searchWhere(endpointID uuid.UUID, filter SearchFilter) (string, []any) {
 		add("method = $%d", strings.ToUpper(filter.Method))
 	}
 	if filter.PayloadQuery != "" {
-		add("to_tsvector('simple', raw_body) @@ websearch_to_tsquery('simple', $%d)", filter.PayloadQuery)
+		add("to_tsvector('simple', LEFT(raw_body, 250000)) @@ websearch_to_tsquery('simple', $%d)", filter.PayloadQuery)
 	}
 	if filter.From != nil {
 		add("received_at >= $%d", *filter.From)
@@ -1033,7 +1040,7 @@ func (s *Store) PruneOldestBounded(ctx context.Context, endpointID uuid.UUID, li
 	if limit <= 0 {
 		return 0, nil
 	}
-	offset := limit - 1
+	offset := limit
 	if batchCap <= 0 {
 		batchCap = 25
 	}

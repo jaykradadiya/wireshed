@@ -154,7 +154,9 @@ export function ConfigTab({
                 </div>
                 <Input
                   id="max-events"
+                  name="max-events"
                   type="number"
+                  inputMode="numeric"
                   min={10}
                   max={10000}
                   value={maxEventsPerEndpoint}
@@ -191,7 +193,9 @@ export function ConfigTab({
                 </Label>
                 <Input
                   id="retention-hours"
+                  name="retention-hours"
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   max={720}
                   value={retentionHours}
@@ -231,7 +235,9 @@ export function ConfigTab({
                 </Label>
                 <Input
                   id="max-db-size"
+                  name="max-db-size"
                   type="number"
+                  inputMode="numeric"
                   min={50}
                   max={5000}
                   value={maxDBSizeMB}
@@ -303,8 +309,8 @@ export function ConfigTab({
                 onClick={onTriggerPrune}
                 className="gap-1.5 text-xs h-8.5 rounded-full px-3.5 shrink-0 cursor-pointer transition-all duration-200 active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
               >
-                <RefreshCwIcon className={`size-3.5 text-indigo-600 dark:text-indigo-400 ${pruning ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{pruning ? 'Pruning Fleet...' : 'Run Prune Now'}</span>
+                <RefreshCwIcon className={`size-3.5 text-indigo-600 dark:text-indigo-400 ${pruning ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+                <span>{pruning ? 'Pruning Fleet…' : 'Run Prune Now'}</span>
               </Button>
             )}
           </div>

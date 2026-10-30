@@ -21,6 +21,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { Kbd } from '@/components/ui/kbd'
 
 type Props = {
   users: User[]
@@ -134,6 +135,10 @@ export function UsersTab({ users, onImpersonate }: Props) {
           <div className="relative w-full sm:w-80">
             <SearchIcon className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
             <Input
+              name="user-search"
+              aria-label="Search email or user ID"
+              autoComplete="off"
+              spellCheck={false}
               placeholder="Search email or user ID…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -289,7 +294,12 @@ export function UsersTab({ users, onImpersonate }: Props) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="pt-2">
-            <AlertDialogCancel className="cursor-pointer">Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="cursor-pointer gap-2 inline-flex items-center">
+              <span>Cancel</span>
+              <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                Esc
+              </Kbd>
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (confirmImpersonateUser) {

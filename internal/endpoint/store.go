@@ -555,6 +555,18 @@ func (s *Store) ConsumeRateLimit(ctx context.Context, endpointID uuid.UUID, limi
 	return count <= limit, nil
 }
 
+// PruneRateWindows deletes rate limiting windows older than olderThan.
+func (s *Store) PruneRateWindows(ctx context.Context, olderThan time.Duration) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM endpoint_rate_windows
+		WHERE window_started_at < NOW() - $1::interval
+	`, fmt.Sprintf("%d seconds", int(olderThan.Seconds())))
+	if err != nil {
+		return 0, fmt.Errorf("failed to prune endpoint rate windows: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func scanEndpoints(rows pgx.Rows) ([]Endpoint, error) {
 	out := make([]Endpoint, 0)
 	for rows.Next() {

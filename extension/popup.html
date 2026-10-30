@@ -3,9 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
   <title>WireShed Interceptor</title>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #070a13;
       --card: rgba(17, 24, 39, 0.75);
       --card-hover: rgba(26, 36, 56, 0.9);
@@ -54,7 +56,7 @@
       width: 520px;
       height: 280px;
       background: radial-gradient(ellipse at top, rgba(16, 185, 129, 0.15), rgba(14, 165, 233, 0.06), transparent 70%);
-      pointer-events-none;
+      pointer-events: none;
       z-index: 0;
     }
 
@@ -605,7 +607,7 @@
             <line x1="10" y1="14" x2="21" y2="3"></line>
           </svg>
         </a>
-        <button id="btn-expand" class="btn-action" title="Open in Permanent Full Tab">
+        <button id="btn-expand" type="button" class="btn-action" title="Open in Permanent Full Tab">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 3 21 3 21 9"></polyline>
             <polyline points="9 21 3 21 3 15"></polyline>
@@ -641,7 +643,7 @@
         <span class="target-title">Active Forward Target</span>
         <div class="target-meta">
           <span class="target-time" id="target-time">just now</span>
-          <button id="btn-ping" class="btn-ping">Ping</button>
+          <button id="btn-ping" type="button" class="btn-ping">Ping</button>
         </div>
       </div>
       <span class="target-url" id="target-url">http://localhost:3000</span>
@@ -650,8 +652,8 @@
 
     <div class="section-bar">
       <span class="section-title">Live Forward Dispatches (Click row to inspect)</span>
-      <button id="btn-copy-logs" class="btn-clear">Copy logs</button>
-      <button id="btn-clear" class="btn-clear">Clear Logs</button>
+      <button id="btn-copy-logs" type="button" class="btn-clear">Copy logs</button>
+      <button id="btn-clear" type="button" class="btn-clear">Clear Logs</button>
     </div>
 
     <div class="log-list" id="log-list">

@@ -12,7 +12,6 @@ type Props = {
   publicUrl: string
   forwardTo: string
   connected: boolean
-  bridgeEnabled: boolean
   forwarding: boolean
   hasBridgeToken: boolean
   isMutable?: boolean
@@ -21,7 +20,6 @@ type Props = {
   slug?: string
   stats?: EndpointStats
   sendTestDisabled?: boolean
-  onBridgeEnabledChange: (value: boolean) => void
   onForwardingChange: (value: boolean) => void
   onSendTest: () => void
   actionMessage: string | null
@@ -32,7 +30,6 @@ export function EndpointControls({
   publicUrl,
   forwardTo,
   connected,
-  bridgeEnabled,
   forwarding,
   hasBridgeToken,
   isMutable = true,
@@ -41,7 +38,6 @@ export function EndpointControls({
   slug: _slug,
   stats,
   sendTestDisabled,
-  onBridgeEnabledChange,
   onForwardingChange,
   onSendTest,
   actionMessage,
@@ -102,28 +98,21 @@ export function EndpointControls({
               </div>
             </div>
 
-            {/* Right: Bridge Status & Telemetry Counters */}
+            {/* Right: Live Connection Status & Telemetry Counters */}
             <div className="flex shrink-0 items-center gap-2">
-              {/* Bridge Connection status pill */}
-              {hasForwardTo ? (
-                connected ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                    <span className="relative flex size-1.5 shrink-0 items-center justify-center" aria-hidden="true">
-                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                    </span>
-                    <span>Online</span>
-                  </div>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-700 dark:text-rose-400">
-                    <span className="size-1.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" />
-                    <span>Offline</span>
-                  </div>
-                )
+              {/* Connection status pill */}
+              {connected ? (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <span className="relative flex size-1.5 shrink-0 items-center justify-center" aria-hidden="true">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                  </span>
+                  <span>{hasForwardTo && forwarding ? 'Online' : 'Live'}</span>
+                </div>
               ) : (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-muted-foreground/50 shrink-0" />
-                  <span>Idle</span>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-700 dark:text-rose-400">
+                  <span className="size-1.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" />
+                  <span>Offline</span>
                 </div>
               )}
 
@@ -160,19 +149,6 @@ export function EndpointControls({
             <div className="flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="flex items-center gap-1.5">
                 <Switch
-                  id="bridge-enabled"
-                  size="sm"
-                  checked={bridgeEnabled}
-                  onCheckedChange={onBridgeEnabledChange}
-                  className="cursor-pointer scale-85 origin-left"
-                />
-                <Label htmlFor="bridge-enabled" className="text-xs font-normal cursor-pointer select-none text-muted-foreground hover:text-foreground">
-                  Keep bridge open
-                </Label>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <Switch
                   id="forwarding-enabled"
                   size="sm"
                   checked={forwarding}
@@ -184,9 +160,7 @@ export function EndpointControls({
                 </Label>
               </div>
 
-              {forwarding ? (
-                <CorsRequirements compact />
-              ) : null}
+              <CorsRequirements compact />
             </div>
 
             {/* Compact Send Test CTA */}

@@ -131,12 +131,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === 'forward') {
     const payload = message.payload || {}
-    const { url, method = 'POST', headers = {}, raw_body, event_id } = payload
+    const { method = 'POST', headers = {}, raw_body, event_id } = payload
+    let targetUrl = String(payload.url || '').trim()
     const started = performance.now()
-    const targetHost = diagnosticTarget(url || '')
-    console.info('[WireShed Interceptor] forwarding started', { event_id, method, target_host: targetHost })
 
-    if (!url) {
+    if (!targetUrl) {
       sendResponse({
         status_code: 0,
         headers: {},
@@ -146,6 +145,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       })
       return false
     }
+
+    if (/^:(\d+)/.test(targetUrl)) {
+      targetUrl = 'http://localhost' + targetUrl
+    } else if (!/^https?:\/\//i.test(targetUrl)) {
+      targetUrl = 'http://' + targetUrl
+    }
+
+    const targetHost = diagnosticTarget(targetUrl)
+    console.info('[WireShed Interceptor] forwarding started', { event_id, method, target_host: targetHost })
 
     const reqHeaders = new Headers()
     for (const [k, v] of Object.entries(headers)) {
@@ -172,7 +180,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const abortCtrl = new AbortController()
     const timeoutId = setTimeout(() => abortCtrl.abort(), 15000)
 
-    fetch(url, {
+    fetch(targetUrl, {
       method,
       headers: reqHeaders,
       body: hasBody ? raw_body : undefined,
@@ -195,7 +203,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         stats.totalDurationMs += duration
         stats.lastForwardedAt = new Date().toISOString()
-        stats.lastUrl = url
+        stats.lastUrl = targetUrl
         stats.lastStatus = res.status
 
         recentLogs.unshift({
@@ -203,7 +211,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           event_id,
           timestamp: new Date().toISOString(),
           method,
-          url,
+          url: targetUrl,
           status_code: res.status,
           duration_ms: duration,
           headers,
@@ -235,7 +243,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         stats.errorCount += 1
         stats.totalDurationMs += duration
         stats.lastForwardedAt = new Date().toISOString()
-        stats.lastUrl = url
+        stats.lastUrl = targetUrl
         stats.lastStatus = 0
 
         recentLogs.unshift({
@@ -243,7 +251,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           event_id,
           timestamp: new Date().toISOString(),
           method,
-          url,
+          url: targetUrl,
           status_code: 0,
           duration_ms: duration,
           headers,

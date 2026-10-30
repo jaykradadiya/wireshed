@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PlusIcon, WebhookIcon } from 'lucide-react'
 import { DeleteEventDialog } from './components/events/DeleteEventDialog'
 import { LiveEventView } from './components/events/LiveEventView'
@@ -27,10 +27,8 @@ import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken, saveEndpoi
 import { parseInviteHash } from './lib/invite'
 import {
   clearPrefs,
-  loadBridgeEnabled,
   loadForwarding,
   loadToken,
-  saveBridgeEnabled,
   saveForwarding,
   saveToken,
 } from './lib/prefs'
@@ -56,7 +54,6 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [panel, setPanel] = useState<PanelMode>(null)
   const [bridgeToken, setBridgeToken] = useState('')
-  const [bridgeEnabled, setBridgeEnabled] = useState(true)
   const [forwarding, setForwarding] = useState(false)
   const [replayingId, setReplayingId] = useState<string | null>(null)
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
@@ -228,6 +225,7 @@ export default function App() {
     }
 
     window.addEventListener('hashchange', handleHashChange)
+    handleHashChange()
     return () => window.removeEventListener('hashchange', handleHashChange)
   }, [])
 
@@ -293,14 +291,30 @@ export default function App() {
     setSelectedId((current) => current ?? active.id)
     const stored = loadToken(active.slug)
     const fromApi = active.secret_key || ''
-    const token = stored || fromApi
-    if (!stored && fromApi) {
+    const token = fromApi || stored
+    if (fromApi && stored !== fromApi) {
       saveToken(active.slug, fromApi)
     }
     setBridgeToken(token)
-    setBridgeEnabled(loadBridgeEnabled(active.slug))
     setForwarding(loadForwarding(active.slug))
   }, [active?.id, active?.slug, active?.secret_key])
+
+  const selectedEventIdRef = useRef(selectedEventId)
+  selectedEventIdRef.current = selectedEventId
+  const reloadDetailRef = useRef<(() => Promise<void>) | null>(null)
+  const onUpdatedRef = useRef<((frame: UpdatedFrame) => void) | null>(null)
+
+  const { connected } = useBridge({
+    slug,
+    token: bridgeToken || null,
+    enabled: Boolean(slug && bridgeToken),
+    forwarding,
+    epoch: bridgeEpoch,
+    onUpdated: (frame) => onUpdatedRef.current?.(frame),
+    onDispatch: () => {
+      clearAction()
+    },
+  })
 
   const {
     events,
@@ -314,10 +328,10 @@ export default function App() {
     hasMore,
     loadingMore,
     loadMore,
-  } = useEvents(slug)
+  } = useEvents(slug, connected)
 
-  const stableOnUpdated = useCallback(
-    (frame: UpdatedFrame) => {
+  useEffect(() => {
+    onUpdatedRef.current = (frame: UpdatedFrame) => {
       applyUpdate({
         event_id: frame.event_id,
         forwarding_status: frame.forwarding_status,
@@ -325,22 +339,11 @@ export default function App() {
         forwarded_at: frame.forwarded_at,
         last_error: frame.last_error,
       })
-      void mutate()
-    },
-    [applyUpdate, mutate],
-  )
-
-  const { connected } = useBridge({
-    slug,
-    token: bridgeToken || null,
-    enabled: bridgeEnabled && Boolean(slug && bridgeToken),
-    forwarding,
-    epoch: bridgeEpoch,
-    onUpdated: stableOnUpdated,
-    onDispatch: () => {
-      void mutate()
-    },
-  })
+      if (frame.event_id === selectedEventIdRef.current) {
+        void reloadDetailRef.current?.()
+      }
+    }
+  }, [applyUpdate])
 
   useEffect(() => {
     if (!connected || !slug) return
@@ -348,7 +351,11 @@ export default function App() {
   }, [connected, slug, mutate])
 
   const { detail, loading: detailLoading, error: detailError, reload: reloadDetail } =
-    useEventDetail(selectedEventId, slug)
+    useEventDetail(selectedEventId, slug, connected)
+
+  useEffect(() => {
+    reloadDetailRef.current = reloadDetail
+  }, [reloadDetail])
 
   useEffect(() => {
     setSelectedEventId(null)
@@ -430,7 +437,6 @@ export default function App() {
     clearAction()
     setSelectedId(ep.id)
     setBridgeToken(loadToken(ep.slug))
-    setBridgeEnabled(loadBridgeEnabled(ep.slug))
     setForwarding(loadForwarding(ep.slug))
     setSelectedEventId(null)
   }
@@ -462,10 +468,8 @@ export default function App() {
         publicUrl: url,
       })
     }
-    saveBridgeEnabled(result.endpoint.slug, true)
     saveForwarding(result.endpoint.slug, false)
     setSelectedId(result.endpoint.id)
-    setBridgeEnabled(true)
     setForwarding(false)
     setBridgeEpoch((n) => n + 1)
     setActionMessage(`Created /h/${result.endpoint.slug}`)
@@ -534,7 +538,6 @@ export default function App() {
     setSelectedId(null)
     setSelectedEventId(null)
     setBridgeToken('')
-    setBridgeEnabled(true)
     setForwarding(false)
     setPanel(null)
     setActionMessage(`Deleted /h/${slugToClear}`)
@@ -584,7 +587,7 @@ export default function App() {
       attempt_count: (existing?.attempt_count ?? 0) + 1,
       last_error: null,
     })
-    setActionMessage(`Replaying ${eventId.slice(0, 8)}...`)
+    setActionMessage(`Replaying ${eventId.slice(0, 8)}…`)
 
     try {
       await replay(eventId)
@@ -763,7 +766,6 @@ export default function App() {
             publicUrl={publicUrl}
             forwardTo={active.forward_to}
             connected={connected}
-            bridgeEnabled={bridgeEnabled}
             forwarding={forwarding}
             hasBridgeToken={Boolean(bridgeToken)}
             isMutable={isMutable}
@@ -772,11 +774,6 @@ export default function App() {
             slug={active.slug}
             stats={active.stats}
             sendTestDisabled={endpointsLoading}
-            onBridgeEnabledChange={(value) => {
-              setBridgeEnabled(value)
-              if (slug) saveBridgeEnabled(slug, value)
-              clearAction()
-            }}
             onForwardingChange={(value) => {
               setForwarding(value)
               if (slug) saveForwarding(slug, value)
@@ -807,7 +804,7 @@ export default function App() {
                 <div className="relative flex size-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 shadow-[0_0_30px_rgba(16,185,129,0.18)] ring-1 ring-emerald-500/20 dark:text-emerald-400">
                   <WebhookIcon className="size-7" aria-hidden="true" />
                   <span className="absolute -top-0.5 -right-0.5 flex size-3" aria-hidden="true">
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="absolute inline-flex size-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
                     <span className="relative inline-flex size-3 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                   </span>
                 </div>
@@ -826,7 +823,7 @@ export default function App() {
                   type="button"
                   variant="default"
                   onClick={() => setPanel('new')}
-                  className="group relative h-9 gap-2.5 rounded-full pl-4 pr-2 text-xs font-medium cursor-pointer shadow-sm transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] bg-emerald-600 hover:bg-emerald-500 text-white focus-visible:ring-1 focus-visible:ring-ring"
+                  className="group relative h-9 gap-2.5 rounded-full pl-4 pr-2 text-xs font-medium cursor-pointer shadow-sm transition-[color,background-color,border-color,box-shadow,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] bg-emerald-600 hover:bg-emerald-500 text-white focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <span>Deploy First Endpoint</span>
                   <div className="flex size-5.5 items-center justify-center rounded-full bg-white/20 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:rotate-90">

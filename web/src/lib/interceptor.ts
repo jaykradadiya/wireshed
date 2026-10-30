@@ -101,7 +101,7 @@ export async function forwardViaInterceptor(
   headers: Record<string, string> | undefined,
   rawBody: string | undefined,
   eventId: string,
-  timeoutMs = 15000
+  timeoutMs = 16500
 ): Promise<InterceptorForwardResult> {
   ensureListener()
 
@@ -131,6 +131,7 @@ export async function forwardViaInterceptor(
         correlationId,
         event_id: eventId,
         payload: {
+          event_id: eventId,
           url,
           method,
           headers: headers ?? {},

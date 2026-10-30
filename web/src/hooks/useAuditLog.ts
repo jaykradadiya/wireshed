@@ -6,7 +6,7 @@ export function useAuditLog(orgId: string | null, filter?: AuditLogFilter) {
   const { data, error, isLoading, mutate } = useSWR(
     orgId ? ['audit-log', orgId, filterKey] : null,
     () => listAuditLog(orgId as string, filter),
-    { refreshInterval: 15000 },
+    { revalidateOnFocus: true },
   )
 
   return {

@@ -62,7 +62,7 @@ export function TopBar({
         <div className="relative flex size-7 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 shadow-[0_0_16px_rgba(16,185,129,0.12)] ring-1 ring-emerald-500/20 dark:text-emerald-400">
           <WebhookIcon className="size-3.5" aria-hidden="true" />
           <span className="absolute -top-0.5 -right-0.5 flex size-2" aria-hidden="true">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            <span className="absolute inline-flex size-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
             <span className="relative inline-flex size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
           </span>
         </div>
@@ -74,7 +74,7 @@ export function TopBar({
         </div>
       </div>
       <Separator orientation="vertical" className="h-4" />
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         {user ? (
           <ScopeSwitcher
             canManageOrg={canManageOrg}
@@ -112,7 +112,7 @@ export function TopBar({
           size="xs"
           onClick={onEdit}
           disabled={!activeId || !isMutable}
-          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
+          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring hidden sm:inline-flex"
         >
           Edit
         </Button>
@@ -122,7 +122,7 @@ export function TopBar({
           size="xs"
           onClick={onDelete}
           disabled={!activeId || !isMutable}
-          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer text-muted-foreground transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-destructive/10 hover:text-destructive active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-destructive/30"
+          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer text-muted-foreground transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-destructive/10 hover:text-destructive active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-destructive/30 hidden md:inline-flex"
         >
           Delete
         </Button>
@@ -131,7 +131,7 @@ export function TopBar({
           variant="outline"
           size="xs"
           onClick={onSettings}
-          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
+          className="h-7.5 rounded-full px-2.5 text-xs font-medium cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring hidden lg:inline-flex"
         >
           Settings
         </Button>
@@ -148,7 +148,7 @@ export function TopBar({
             <span className="hidden xl:inline">Interceptor</span>
             {interceptorActive ? (
               <span className="relative flex size-1.5 items-center justify-center" aria-hidden="true">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="absolute inline-flex size-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
               </span>
             ) : null}

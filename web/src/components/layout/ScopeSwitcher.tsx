@@ -13,6 +13,7 @@ import { useWorkspaces } from '../../hooks/useWorkspaces'
 import { useScope } from '../../lib/ScopeContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import {
   Dialog,
   DialogContent,
@@ -112,7 +113,7 @@ export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings, onOpenW
             variant="outline"
             size="xs"
             title={label}
-            className="h-7.5 min-w-0 max-w-36 sm:max-w-44 cursor-pointer justify-between gap-1.5 rounded-full px-2.5 text-xs font-normal transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-ring"
+            className="h-7.5 min-w-0 max-w-32 sm:max-w-40 shrink-0 cursor-pointer justify-between gap-1.5 rounded-full px-2.5 text-xs font-normal transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-ring"
           >
             <div className="flex min-w-0 items-center gap-1.5 truncate text-left">
               <Building2Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -309,10 +310,13 @@ export function ScopeSwitcher({ canManageOrg = false, onOpenOrgSettings, onOpenW
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-9 rounded-xl text-xs cursor-pointer"
+                className="h-9 gap-2 rounded-xl text-xs cursor-pointer inline-flex items-center"
                 onClick={() => setCreateWorkspaceOpen(false)}
               >
-                Cancel
+                <span>Cancel</span>
+                <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                  Esc
+                </Kbd>
               </Button>
               <Button
                 type="submit"

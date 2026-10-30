@@ -10,7 +10,7 @@ export function useWorkspaceTokens(workspaceId: string | null) {
   const { data, error, isLoading, mutate } = useSWR(
     workspaceId ? ['workspace-tokens', workspaceId] : null,
     () => listWorkspaceTokens(workspaceId as string),
-    { refreshInterval: 15000 },
+    { revalidateOnFocus: true },
   )
 
   async function createToken(input: {

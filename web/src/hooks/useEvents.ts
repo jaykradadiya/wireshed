@@ -10,7 +10,7 @@ import {
 } from '../lib/api'
 import type { EventDetail, ForwardingStatus, WebhookEvent } from '../types'
 
-export function useEvents(slug: string | null) {
+export function useEvents(slug: string | null, connected = true) {
   const key = slug ? `events:${slug}` : null
   const [extra, setExtra] = useState<WebhookEvent[]>([])
   const [hasMore, setHasMore] = useState(false)
@@ -26,7 +26,11 @@ export function useEvents(slug: string | null) {
       })
       return page
     },
-    { refreshInterval: 4000 },
+    {
+      refreshInterval: connected ? 0 : 10000,
+      revalidateOnFocus: true,
+      dedupingInterval: 0,
+    },
   )
 
   useEffect(() => {
@@ -74,7 +78,20 @@ export function useEvents(slug: string | null) {
               last_error: patch.last_error ?? ev.last_error,
             }
           : ev
-      void mutate((current) => (current ? current.map(patchOne) : current), false)
+      let isNew = false
+      void mutate((current) => {
+        if (!current) return current
+        const exists = current.some((ev) => ev.id === patch.event_id)
+        if (!exists) {
+          isNew = true
+          return current
+        }
+        return current.map(patchOne)
+      }, false).then(() => {
+        if (isNew) {
+          void mutate()
+        }
+      })
       setExtra((current) => current.map(patchOne))
     },
     [mutate],
@@ -156,10 +173,21 @@ export function useEvents(slug: string | null) {
   }
 }
 
-export function useEventDetail(id: string | null, slug?: string | null) {
+export function useEventDetail(id: string | null, slug?: string | null, connected = true) {
   const [detail, setDetail] = useState<EventDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  const reload = useCallback(async () => {
+    if (!id) return
+    try {
+      const d = await getEvent(id, slug ?? undefined)
+      setDetail(d)
+      setError(null)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'failed')
+    }
+  }, [id, slug])
 
   useEffect(() => {
     if (!id) {
@@ -169,37 +197,44 @@ export function useEventDetail(id: string | null, slug?: string | null) {
     }
     let cancelled = false
     setLoading(true)
-    const refresh = () => {
-      void getEvent(id, slug ?? undefined)
-        .then((d) => {
-          if (!cancelled) {
-            setDetail(d)
-            setError(null)
-          }
-        })
-        .catch((e: unknown) => {
-          if (!cancelled) setError(e instanceof Error ? e.message : 'failed')
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
+    void getEvent(id, slug ?? undefined)
+      .then((d) => {
+        if (!cancelled) {
+          setDetail(d)
+          setError(null)
+        }
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'failed')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    let pollTimer: ReturnType<typeof setInterval> | null = null
+    if (!connected) {
+      pollTimer = setInterval(() => {
+        void getEvent(id, slug ?? undefined)
+          .then((d) => {
+            if (!cancelled) {
+              setDetail(d)
+              setError(null)
+            }
+          })
+          .catch(() => {})
+      }, 10000)
     }
-    refresh()
-    const timer = setInterval(refresh, 3000)
+
     return () => {
       cancelled = true
-      clearInterval(timer)
+      if (pollTimer) clearInterval(pollTimer)
     }
-  }, [id, slug])
+  }, [id, slug, connected])
 
   return {
     detail,
     error,
     loading,
-    reload: async () => {
-      if (!id) return
-      const d = await getEvent(id, slug ?? undefined)
-      setDetail(d)
-    },
+    reload,
   }
 }

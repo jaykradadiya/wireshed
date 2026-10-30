@@ -11,8 +11,9 @@ export function useReplayJobs(slug: string | null) {
     {
       refreshInterval: (latest) => {
         const jobs = (latest ?? []) as ReplayJob[]
-        return jobs.some((j) => ACTIVE_STATUSES.has(j.status)) ? 2000 : 10000
+        return jobs.some((j) => ACTIVE_STATUSES.has(j.status)) ? 2000 : 0
       },
+      revalidateOnFocus: true,
     },
   )
 

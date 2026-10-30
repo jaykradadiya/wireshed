@@ -341,7 +341,8 @@ export function EndpointsTab({ endpoints, usersByID, totalAnalytics, metrics: _m
                 id="endpoint-sort-select"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="bg-transparent text-foreground text-xs focus:outline-none cursor-pointer pr-1"
+                aria-label="Sort endpoints by"
+                className="bg-card text-foreground text-xs rounded px-1.5 py-0.5 outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer pr-1"
               >
                 <option value="default">Default (Name)</option>
                 <option value="events">Most Events</option>

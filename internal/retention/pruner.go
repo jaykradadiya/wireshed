@@ -30,22 +30,35 @@ type EventPruner interface {
 	EmergencyDeleteOldest(ctx context.Context, batchSize int) (int64, error)
 }
 
+type RateWindowPruner interface {
+	PruneRateWindows(ctx context.Context, olderThan time.Duration) (int64, error)
+}
+
 type Pruner struct {
-	store    EventPruner
-	configs  ConfigReader
-	sizer    SizeChecker
-	logger   *slog.Logger
-	interval time.Duration
+	store      EventPruner
+	configs    ConfigReader
+	sizer      SizeChecker
+	logger     *slog.Logger
+	ratePruner RateWindowPruner
+	interval   time.Duration
 }
 
 func New(store EventPruner, configs ConfigReader, sizer SizeChecker, logger *slog.Logger) *Pruner {
-	return &Pruner{
+	p := &Pruner{
 		store:    store,
 		configs:  configs,
 		sizer:    sizer,
 		logger:   logger,
 		interval: DefaultInterval,
 	}
+	if rp, ok := store.(RateWindowPruner); ok {
+		p.ratePruner = rp
+	}
+	return p
+}
+
+func (p *Pruner) SetRateWindowPruner(rp RateWindowPruner) {
+	p.ratePruner = rp
 }
 
 func (p *Pruner) Run(ctx context.Context) {
@@ -84,6 +97,14 @@ func (p *Pruner) PruneNow(ctx context.Context) {
 		p.logger.Error("failed to prune excess events by endpoint", "error", err)
 	} else if deletedExcess > 0 {
 		p.logger.Info("pruned excess events by endpoint", "deleted", deletedExcess, "max_events", maxEvents)
+	}
+
+	if p.ratePruner != nil {
+		if prunedWindows, err := p.ratePruner.PruneRateWindows(ctx, 1*time.Hour); err != nil {
+			p.logger.Error("failed to prune rate windows", "error", err)
+		} else if prunedWindows > 0 {
+			p.logger.Info("pruned old rate windows", "deleted", prunedWindows)
+		}
 	}
 
 	if p.sizer != nil {

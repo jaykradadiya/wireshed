@@ -71,6 +71,9 @@ export function IPRulesEditor({ endpointId }: Props) {
               className="font-mono text-xs"
               value={rule.cidr}
               placeholder="10.0.0.0/8"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={`CIDR pattern for rule ${index + 1}`}
               onChange={(e) => {
                 const value = e.target.value
                 setDraft((prev) => prev.map((r, i) => (i === index ? { ...r, cidr: value } : r)))
@@ -95,14 +98,20 @@ export function IPRulesEditor({ endpointId }: Props) {
               </SelectContent>
             </Select>
           </Field>
-          <Button type="button" variant="ghost" size="icon" onClick={() => removeRow(index)}>
-            <TrashIcon className="size-3.5" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Remove rule ${index + 1}`}
+            onClick={() => removeRow(index)}
+          >
+            <TrashIcon className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       ))}
       <div className="flex items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={addRow} className="gap-1">
-          <PlusIcon className="size-3.5" /> Add rule
+          <PlusIcon className="size-3.5" aria-hidden="true" /> Add rule
         </Button>
         <Button type="button" size="sm" onClick={() => void handleSave()} disabled={busy}>
           {busy ? 'Saving…' : 'Save rules'}

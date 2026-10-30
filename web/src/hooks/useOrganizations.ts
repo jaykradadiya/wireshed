@@ -12,7 +12,7 @@ import type { Organization, OrgMember, OrgRole } from '../types'
 
 export function useOrganizations() {
   const { data, error, isLoading, mutate } = useSWR('organizations', listOrganizations, {
-    refreshInterval: 15000,
+    revalidateOnFocus: true,
   })
 
   async function disable(orgId: string, reason?: string) {
@@ -45,7 +45,7 @@ export function useOrgMembers(orgId: string | null) {
   const { data, error, isLoading, mutate } = useSWR(
     orgId ? ['org-members', orgId] : null,
     () => listOrganizationMembers(orgId as string),
-    { refreshInterval: 15000 },
+    { revalidateOnFocus: true },
   )
 
   async function setRole(userId: string, role: OrgRole, reason?: string) {

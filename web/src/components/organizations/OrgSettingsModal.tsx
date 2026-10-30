@@ -230,14 +230,17 @@ export function OrgSettingsModal({ open, orgId, currentUserId, onClose }: Props)
                 <div className="rounded-2xl border border-border/80 bg-card/60 p-4 shadow-xs">
                   <FieldGroup className="gap-4">
                     <Field>
-                      <FieldLabel className="text-xs font-medium">Recipient email</FieldLabel>
+                      <FieldLabel htmlFor="org-invite-email" className="text-xs font-medium">Recipient email</FieldLabel>
                       <Input
+                        id="org-invite-email"
+                        name="email"
                         type="email"
                         className="h-9 rounded-xl text-xs"
                         value={inviteEmail}
                         onChange={(e) => setInviteEmail(e.target.value)}
                         placeholder="teammate@organization.com"
-                        autoComplete="off"
+                        autoComplete="email"
+                        spellCheck={false}
                       />
                       <FieldDescription className="text-[11px]">Must correspond to the account used to claim the invite link.</FieldDescription>
                     </Field>

@@ -90,28 +90,32 @@ function forwardBadgeVariant(
   }
 }
 
+const compactDateFormatter = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+const longDateFormatter = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 function formatDateCompact(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
+  return compactDateFormatter.format(new Date(iso))
 }
 
 function formatDateLong(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
+  return longDateFormatter.format(new Date(iso))
 }
 
 function resolveRawBody(event: WebhookEventView['event']): string {
@@ -364,7 +368,7 @@ function EmptyForwardState({ item }: { item: WebhookEventView }) {
   const inspectOnly = isInspectOnlyError(item.event.last_error)
   const capHint = attemptCapHint(item.event.attempt_count, item.event.forwarding_status)
   return (
-    <div className="flex h-full min-h-60 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-card p-6 text-center">
+    <div className="flex min-h-48 py-8 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-card px-6 text-center">
       <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground shadow-xs">
         <RadioTowerIcon className="size-5" aria-hidden="true" />
       </div>

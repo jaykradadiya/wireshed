@@ -46,20 +46,32 @@ const SKIP_FORWARD_HEADERS = new Set([
   'sec-ch-ua-platform',
 ])
 
+function normalizeForwardURL(forwardTo: string): string {
+  const trimmed = forwardTo.trim()
+  if (/^:(\d+)/.test(trimmed)) {
+    return `http://localhost${trimmed}`
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `http://${trimmed}`
+  }
+  return trimmed
+}
+
 function resolveForwardURL(forwardTo: string): string {
+  const normalized = normalizeForwardURL(forwardTo)
   try {
-    const target = new URL(forwardTo, window.location.origin)
+    const target = new URL(normalized, window.location.origin)
     if (target.origin === window.location.origin) {
       return `${target.pathname}${target.search}`
     }
+    return target.href
   } catch {
-    return forwardTo
+    return normalized
   }
-  return forwardTo
 }
 
 function diagnosticTarget(raw: string): string {
-  try { return new URL(raw, window.location.origin).host } catch { return 'invalid target' }
+  try { return new URL(normalizeForwardURL(raw), window.location.origin).host } catch { return 'invalid target' }
 }
 
 function diagnosticError(raw?: string): string | undefined {
@@ -283,25 +295,40 @@ export class BridgeClient {
     if (isInterceptorAvailable()) {
       try {
         console.info('[WireShed bridge] forwarding via extension', { event_id: frame.event_id, target_host: target })
+        const extensionUrl = normalizeForwardURL(frame.forward_to)
         const result = await forwardViaInterceptor(
-          url,
+          extensionUrl,
           frame.method || 'POST',
           frame.headers,
           frame.raw_body,
           frame.event_id
         )
-        const ack: AckFrame = {
-          type: 'event:ack',
-          event_id: frame.event_id,
-          status_code: result.status_code,
-          headers: result.headers,
-          body: result.body,
-          duration_ms: result.duration_ms,
-          error: result.error,
+
+        const isExtensionFailure =
+          result.error === 'Interceptor request timed out' ||
+          result.error === 'Extension context invalidated' ||
+          result.error === 'Extension runtime unavailable' ||
+          result.error.startsWith('Extension runtime')
+
+        if (isExtensionFailure) {
+          console.warn('[WireShed bridge] extension communication failed; falling back to browser fetch', {
+            event_id: frame.event_id,
+            error: diagnosticError(result.error),
+          })
+        } else {
+          const ack: AckFrame = {
+            type: 'event:ack',
+            event_id: frame.event_id,
+            status_code: result.status_code,
+            headers: result.headers,
+            body: result.body,
+            duration_ms: result.duration_ms,
+            error: result.error,
+          }
+          this.send(ack)
+          console.info('[WireShed bridge] extension response received', { event_id: frame.event_id, status_code: ack.status_code, duration_ms: ack.duration_ms, error: diagnosticError(ack.error) })
+          return
         }
-        this.send(ack)
-        console.info('[WireShed bridge] extension response received', { event_id: frame.event_id, status_code: ack.status_code, duration_ms: ack.duration_ms, error: diagnosticError(ack.error) })
-        return
       } catch (err) {
         // Fallback to in-browser fetch if extension communication failed
         console.warn('[WireShed bridge] extension handoff failed; falling back to browser fetch', {

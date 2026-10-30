@@ -223,11 +223,13 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                   <Label htmlFor="login-email" className="text-xs font-medium">Email address</Label>
                   <Input
                     id="login-email"
+                    name="email"
                     type="email"
                     placeholder="name@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
+                    spellCheck={false}
                     required
                     className="h-9 rounded-xl text-xs"
                   />
@@ -236,6 +238,7 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                   <Label htmlFor="login-password" className="text-xs font-medium">Password</Label>
                   <Input
                     id="login-password"
+                    name="password"
                     type="password"
                     placeholder="••••••••••••"
                     value={password}
@@ -245,7 +248,7 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                     className="h-9 rounded-xl text-xs"
                   />
                 </div>
-                <Button type="submit" className="w-full h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-all cursor-pointer" disabled={busy}>
+                <Button type="submit" className="w-full h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform] cursor-pointer" disabled={busy}>
                   {busy ? 'Signing in…' : 'Sign in'}
                 </Button>
               </form>
@@ -257,11 +260,13 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                   <Label htmlFor="signup-email" className="text-xs font-medium">Email address</Label>
                   <Input
                     id="signup-email"
+                    name="email"
                     type="email"
                     placeholder="name@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
+                    spellCheck={false}
                     required
                     className="h-9 rounded-xl text-xs"
                   />
@@ -270,6 +275,7 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                   <Label htmlFor="signup-password" className="text-xs font-medium">Password</Label>
                   <Input
                     id="signup-password"
+                    name="password"
                     type="password"
                     placeholder="Create a strong password"
                     value={password}
@@ -279,7 +285,7 @@ export function AuthModal({ open, onClose, user, onAuthChange, pendingInvite = f
                     className="h-9 rounded-xl text-xs"
                   />
                 </div>
-                <Button type="submit" className="w-full h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-all cursor-pointer" disabled={busy}>
+                <Button type="submit" className="w-full h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform] cursor-pointer" disabled={busy}>
                   {busy ? 'Creating…' : 'Create account'}
                 </Button>
               </form>

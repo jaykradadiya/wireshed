@@ -1,23 +1,24 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { DownloadIcon, KeyRoundIcon, PuzzleIcon, RefreshCwIcon, ShieldCheckIcon, TerminalIcon } from 'lucide-react'
+import {
+  ClockIcon,
+  DownloadIcon,
+  KeyRoundIcon,
+  LaptopIcon,
+  PuzzleIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  TerminalIcon,
+} from 'lucide-react'
 import type { Endpoint, User } from '../../types'
 import { generateUniqueEndpointName } from '../../lib/memorableNames'
 import { formatBackoffPreview } from '../../lib/endpointControls'
 import { getDeviceID } from '../../lib/auth'
-import { getCustomApiBase, setCustomApiBase } from '../../lib/apiBase'
 import { IPRulesEditor } from './IPRulesEditor'
 import { CopyButton } from '../ui/CopyButton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useInterceptor } from '../../hooks/useInterceptor'
 import { InterceptorModal } from '../interceptor/InterceptorModal'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -142,7 +143,6 @@ export function EndpointPanel({
   const [retryInitial, setRetryInitial] = useState(String(DEFAULT_RETRY_INITIAL))
   const [retryMultiplier, setRetryMultiplier] = useState(String(DEFAULT_RETRY_MULTIPLIER))
   const [strictOrdering, setStrictOrdering] = useState(false)
-  const [apiBaseDraft, setApiBaseDraft] = useState(getCustomApiBase())
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editTab, setEditTab] = useState('general')
@@ -156,7 +156,6 @@ export function EndpointPanel({
   useEffect(() => {
     setError(null)
     setBusy(false)
-    setApiBaseDraft(getCustomApiBase())
     setEditTab('general')
     if (mode === 'edit' && endpoint) {
       setName(endpoint.name)
@@ -214,7 +213,6 @@ export function EndpointPanel({
     e.preventDefault()
     setError(null)
     if (mode === 'settings') {
-      setCustomApiBase(apiBaseDraft.trim())
       onClose()
       return
     }
@@ -271,7 +269,7 @@ export function EndpointPanel({
     mode === 'edit' ? 'Edit endpoint' : mode === 'new' ? 'New endpoint' : 'Settings'
   const description =
     mode === 'settings'
-      ? 'Admin key is stored in this browser only.'
+      ? 'Local client configuration, device binding, and browser companion settings.'
       : mode === 'new'
         ? 'Get a webhook URL. Optionally forward events to localhost through this browser.'
         : 'Update name, forward target, visibility, and bridge secret.'
@@ -295,7 +293,7 @@ export function EndpointPanel({
         <DialogHeader className="border-b border-border/70 px-6 py-5 text-left shrink-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary ring-1 ring-primary/20">
-              {mode === 'new' ? 'New Endpoint' : mode === 'edit' ? 'Endpoint Settings' : 'Configuration'}
+              {mode === 'new' ? 'New Endpoint' : mode === 'edit' ? 'Endpoint Settings' : 'Client & Environment'}
             </span>
           </div>
           <DialogTitle className="text-xl font-bold tracking-tight text-foreground">{title}</DialogTitle>
@@ -317,114 +315,94 @@ export function EndpointPanel({
             onSubmit={(e) => void handleSubmit(e)}
             className="flex flex-col flex-1 overflow-hidden"
           >
-            <div className="flex flex-col gap-4 px-6 py-5 min-h-[420px] max-h-[62vh] overflow-y-auto">
+            <div className="flex flex-col gap-4 px-6 py-5 min-h-[360px] max-h-[62vh] overflow-y-auto">
               {mode === 'settings' ? (
-                <>
-                  <Card size="sm">
-                    <CardHeader>
-                      <CardTitle>Device Identity</CardTitle>
-                      <CardDescription>
-                        <span className="typeset typeset-panel">
-                          Sent as <code>X-Device-ID</code>. Connects anonymous endpoints to this browser.
-                        </span>
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <FieldGroup>
-                        <Field>
-                          <FieldLabel htmlFor="device-id">Device ID</FieldLabel>
-                          <div className="flex gap-2">
-                            <Input
-                              id="device-id"
-                              className="font-mono text-xs"
-                              value={getDeviceID()}
-                              readOnly
-                            />
-                            <CopyButton value={getDeviceID()} />
+                <div className="space-y-3.5">
+                  {/* Device Identity */}
+                  <div className="rounded-xl border border-border/80 bg-card/60 p-4 shadow-2xs space-y-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+                        <LaptopIcon className="size-4" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-semibold text-foreground">Device Identity</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Sent as <code className="font-mono text-foreground font-medium bg-muted px-1 py-0.5 rounded border border-border/60">X-Device-ID</code> header
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="flex gap-2">
+                        <Input
+                          id="device-id"
+                          className="font-mono text-xs bg-muted/30"
+                          value={getDeviceID()}
+                          readOnly
+                          spellCheck={false}
+                          autoComplete="off"
+                        />
+                        <CopyButton value={getDeviceID()} />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Anonymous endpoints are linked to this device ID. Sign in to migrate endpoints into a permanent account.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Interceptor Extension */}
+                  <div className="rounded-xl border border-border/80 bg-card/60 p-4 shadow-2xs space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/20">
+                          <PuzzleIcon className="size-4" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-semibold text-foreground">WireShed Interceptor Extension</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            Bypasses browser CORS & Chromium Private Network Access (PNA) restrictions
                           </div>
-                          <FieldDescription>
-                            Sign in to claim endpoints from this device into a permanent user account.
-                          </FieldDescription>
-                        </Field>
-                      </FieldGroup>
-                    </CardContent>
-                  </Card>
-                  <Card size="sm">
-                    <CardHeader>
-                      <CardTitle>API Server URL (Optional)</CardTitle>
-                      <CardDescription>
-                        <span className="typeset typeset-panel">
-                          Backend API host for Cloudflare preview or remote environments (e.g. <code>https://api.wireshed.dev</code>). Leave empty for same-origin.
-                        </span>
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <FieldGroup>
-                        <Field>
-                          <FieldLabel htmlFor="api-base-url">Backend URL</FieldLabel>
-                          <Input
-                            id="api-base-url"
-                            className="font-mono text-xs"
-                            value={apiBaseDraft}
-                            onChange={(e) => setApiBaseDraft(e.target.value)}
-                            placeholder="https://api.example.com"
-                          />
-                        </Field>
-                      </FieldGroup>
-                    </CardContent>
-                  </Card>
-                  <Card size="sm">
-                    <CardHeader>
-                      <div className="flex items-center justify-between">
-                        <CardTitle>WireShed Interceptor Extension</CardTitle>
-                        {interceptorActive ? (
-                          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/15 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                            Connected
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/15 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                            Not Detected
-                          </Badge>
-                        )}
+                        </div>
                       </div>
-                      <CardDescription>
-                        <span className="typeset typeset-panel">
-                          Bypasses browser CORS limitations and Chrome Private Network Access (PNA) restrictions when forwarding webhooks to localhost.
-                        </span>
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button asChild size="xs" variant="outline" className="gap-1.5">
-                          <a href="/wireshed-interceptor.zip" download="wireshed-interceptor.zip">
-                            <DownloadIcon className="size-3" />
-                            <span>Download .zip</span>
-                          </a>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          className="gap-1.5"
-                          onClick={() => setInterceptorModalOpen(true)}
-                        >
-                          <PuzzleIcon className="size-3 text-sky-500" />
-                          <span>Installation Guide</span>
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                  <Card size="sm">
-                    <CardHeader>
-                      <CardTitle>Retention</CardTitle>
-                      <CardDescription>
-                        <span className="typeset typeset-panel">
-                          Events older than 72 hours are pruned automatically.
-                        </span>
-                      </CardDescription>
-                    </CardHeader>
-                  </Card>
-                </>
+                      {interceptorActive ? (
+                        <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/15 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 shrink-0 rounded-full gap-1.5 py-0.5">
+                          <span className="relative flex size-1.5 shrink-0 items-center justify-center" aria-hidden="true">
+                            <span className="absolute inline-flex size-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                          </span>
+                          Connected
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="border-amber-500/40 bg-amber-500/15 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 shrink-0 rounded-full">
+                          Not Detected
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 rounded-lg text-xs font-medium cursor-pointer shadow-2xs">
+                        <a href="/wireshed-interceptor.zip" download="wireshed-interceptor.zip">
+                          <DownloadIcon className="size-3.5" />
+                          <span>Download .zip</span>
+                        </a>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5 rounded-lg text-xs font-medium cursor-pointer shadow-2xs"
+                        onClick={() => setInterceptorModalOpen(true)}
+                      >
+                        <PuzzleIcon className="size-3.5 text-sky-500" />
+                        <span>Installation Guide</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Retention Callout */}
+                  <div className="flex items-center gap-2.5 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+                    <ClockIcon className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                    <span>Events older than 72&nbsp;hours are automatically pruned to preserve client performance.</span>
+                  </div>
+                </div>
               ) : mode === 'new' ? (
                 <div className="space-y-4">
                   <FieldGroup>
@@ -433,11 +411,13 @@ export function EndpointPanel({
                       <div className="flex gap-2">
                         <Input
                           id="ep-name"
+                          name="endpoint-name"
                           className="font-mono"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           required
-                          autoFocus
+                          spellCheck={false}
+                          autoComplete="off"
                         />
                         <Button
                           type="button"
@@ -446,7 +426,7 @@ export function EndpointPanel({
                           aria-label="Generate memorable name"
                           onClick={applyMemorableName}
                         >
-                          <RefreshCwIcon />
+                          <RefreshCwIcon aria-hidden="true" />
                         </Button>
                       </div>
                       <FieldDescription>
@@ -902,35 +882,58 @@ export function EndpointPanel({
               {error ? <p className="m-0 text-xs text-destructive">{error}</p> : null}
             </div>
 
-            <DialogFooter className="flex-col gap-3.5 border-t border-border/70 bg-muted/20 px-6 py-4 rounded-b-2xl sm:flex-col shrink-0">
+            <DialogFooter className="border-t border-border/70 bg-muted/20 px-6 py-4 rounded-b-2xl shrink-0">
               <div className="flex w-full gap-2.5">
-                <Button type="button" variant="outline" className="flex-1 h-9 rounded-xl font-medium cursor-pointer active:scale-[0.98] transition-all text-xs" onClick={onClose}>
-                  Cancel
-                </Button>
-                <Button type="submit" className="flex-1 h-9 rounded-xl font-medium shadow-xs cursor-pointer active:scale-[0.98] transition-all text-xs" disabled={busy}>
-                  {busy
-                    ? 'Saving…'
-                    : mode === 'edit'
-                      ? 'Save Changes'
-                      : mode === 'new'
-                        ? 'Create Endpoint'
-                        : 'Save'}
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-                <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">Esc</Kbd>
-                    <span>close</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <KbdGroup>
-                      <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">{modKey}</Kbd>
-                      <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80">Enter</Kbd>
-                    </KbdGroup>
-                    <span>save changes</span>
-                  </span>
-                </div>
+                {mode === 'settings' ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full h-9 rounded-xl font-medium cursor-pointer active:scale-[0.98] transition-all text-xs inline-flex items-center justify-center gap-2"
+                    onClick={onClose}
+                  >
+                    <span>Close</span>
+                    <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                      Esc
+                    </Kbd>
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="flex-1 h-9 rounded-xl font-medium cursor-pointer active:scale-[0.98] transition-all text-xs inline-flex items-center justify-center gap-2"
+                      onClick={onClose}
+                    >
+                      <span>Cancel</span>
+                      <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                        Esc
+                      </Kbd>
+                    </Button>
+                    <Button
+                      type="submit"
+                      className="flex-1 h-9 rounded-xl font-medium shadow-xs cursor-pointer active:scale-[0.98] transition-all text-xs inline-flex items-center justify-center gap-2"
+                      disabled={busy}
+                    >
+                      <span>
+                        {busy
+                          ? 'Saving…'
+                          : mode === 'edit'
+                            ? 'Save Changes'
+                            : 'Create Endpoint'}
+                      </span>
+                      {!busy && (
+                        <KbdGroup className="hidden sm:inline-flex items-center gap-1 opacity-90">
+                          <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-primary-foreground/20 text-primary-foreground border-0 font-mono">
+                            {modKey}
+                          </Kbd>
+                          <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-primary-foreground/20 text-primary-foreground border-0 font-mono">
+                            Enter
+                          </Kbd>
+                        </KbdGroup>
+                      )}
+                    </Button>
+                  </>
+                )}
               </div>
             </DialogFooter>
           </form>

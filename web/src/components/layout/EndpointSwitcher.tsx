@@ -192,7 +192,7 @@ export function EndpointSwitcher({
               ? `${displayName} (/h/${currentEndpoint.slug})`
               : 'Select endpoint'
           }
-          className="h-7.5 min-w-36 sm:min-w-44 max-w-xs sm:max-w-sm flex-1 cursor-pointer justify-between gap-1.5 rounded-full px-2.5 font-mono text-xs transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-ring"
+          className="h-7.5 min-w-0 max-w-44 sm:max-w-64 flex-1 cursor-pointer justify-between gap-1.5 rounded-full px-2.5 font-mono text-xs transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-accent/80 active:scale-[0.99] focus-visible:ring-1 focus-visible:ring-ring"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
             {currentEndpoint ? (
@@ -217,7 +217,11 @@ export function EndpointSwitcher({
           <SearchIcon className="absolute left-3 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
           <Input
             ref={searchInputRef}
-            placeholder="Search or paste slug/URL..."
+            name="endpoint-search"
+            aria-label="Search endpoints or paste slug"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Search or paste slug/URL…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
@@ -249,7 +253,7 @@ export function EndpointSwitcher({
               <div className="flex items-center gap-1.5 truncate">
                 <GlobeIcon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">
-                  {quickOpening ? 'Resolving...' : `Open "${extractedSlug}"`}
+                  {quickOpening ? 'Resolving…' : `Open “${extractedSlug}”`}
                 </span>
               </div>
               <Badge

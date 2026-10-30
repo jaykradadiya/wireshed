@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/wireshed/wireshed/internal/config"
 )
 
 const (
@@ -106,7 +107,14 @@ func NewHub(logger *slog.Logger, allowedOrigin string) *Hub {
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
 			CheckOrigin: func(r *http.Request) bool {
-				return true
+				if allowedOrigin == "" || allowedOrigin == "*" {
+					return true
+				}
+				origin := r.Header.Get("Origin")
+				if origin == "" {
+					return true
+				}
+				return config.OriginAllowed(allowedOrigin, origin)
 			},
 		},
 	}

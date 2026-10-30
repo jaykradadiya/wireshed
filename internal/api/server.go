@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -186,54 +187,78 @@ type Server struct {
 	pinger        Pinger
 	logger        *slog.Logger
 	evictor       *event.Evictor
-	adminKey      string
-	webOrigin     string
-	publicBase    string
-	maxBodyBytes  int64
-	mux           *http.ServeMux
-	waitersMu     sync.Mutex
-	waiters       map[uuid.UUID]chan bridge.AckFrame
-	wakeScheduler chan struct{}
+	adminKey        string
+	webOrigin       string
+	publicBase      string
+	maxBodyBytes    int64
+	trustedIPs      []netip.Addr
+	trustedPrefixes []netip.Prefix
+	mux             *http.ServeMux
+	waitersMu       sync.Mutex
+	waiters         map[uuid.UUID]chan bridge.AckFrame
+	wakeScheduler   chan struct{}
 }
 
 type Options struct {
-	Endpoints     EndpointStore
-	Events        EventStore
-	Users         UserStore
-	System        SystemStore
-	Metrics       MetricsCollector
-	Organizations OrganizationStore
-	Feedback      FeedbackStore
-	Hub           Dispatcher
-	Pinger        Pinger
-	Logger        *slog.Logger
-	Evictor       *event.Evictor
-	AdminKey      string
-	WebOrigin     string
-	PublicBase    string
-	MaxBodyBytes  int64
+	Endpoints      EndpointStore
+	Events         EventStore
+	Users          UserStore
+	System         SystemStore
+	Metrics        MetricsCollector
+	Organizations  OrganizationStore
+	Feedback       FeedbackStore
+	Hub            Dispatcher
+	Pinger         Pinger
+	Logger         *slog.Logger
+	Evictor        *event.Evictor
+	AdminKey       string
+	WebOrigin      string
+	PublicBase     string
+	TrustedProxies string
+	MaxBodyBytes   int64
+}
+
+func parseTrustedProxies(csv string) (ips []netip.Addr, prefixes []netip.Prefix) {
+	if strings.TrimSpace(csv) == "" {
+		csv = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+	}
+	for _, part := range strings.Split(csv, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(p); err == nil {
+			prefixes = append(prefixes, prefix)
+		} else if addr, err := netip.ParseAddr(p); err == nil {
+			ips = append(ips, addr.Unmap())
+		}
+	}
+	return ips, prefixes
 }
 
 func NewServer(opts Options) *Server {
+	trustedIPs, trustedPrefixes := parseTrustedProxies(opts.TrustedProxies)
 	s := &Server{
-		endpoints:     opts.Endpoints,
-		events:        opts.Events,
-		users:         opts.Users,
-		system:        opts.System,
-		metrics:       opts.Metrics,
-		organizations: opts.Organizations,
-		feedback:      opts.Feedback,
-		hub:           opts.Hub,
-		pinger:        opts.Pinger,
-		logger:        opts.Logger,
-		evictor:       opts.Evictor,
-		adminKey:      opts.AdminKey,
-		webOrigin:     opts.WebOrigin,
-		publicBase:    strings.TrimRight(opts.PublicBase, "/"),
-		maxBodyBytes:  opts.MaxBodyBytes,
-		waiters:       make(map[uuid.UUID]chan bridge.AckFrame),
-		mux:           http.NewServeMux(),
-		wakeScheduler: make(chan struct{}, 1),
+		endpoints:       opts.Endpoints,
+		events:          opts.Events,
+		users:           opts.Users,
+		system:          opts.System,
+		metrics:         opts.Metrics,
+		organizations:   opts.Organizations,
+		feedback:        opts.Feedback,
+		hub:             opts.Hub,
+		pinger:          opts.Pinger,
+		logger:          opts.Logger,
+		evictor:         opts.Evictor,
+		adminKey:        opts.AdminKey,
+		webOrigin:       opts.WebOrigin,
+		publicBase:      strings.TrimRight(opts.PublicBase, "/"),
+		trustedIPs:      trustedIPs,
+		trustedPrefixes: trustedPrefixes,
+		maxBodyBytes:    opts.MaxBodyBytes,
+		waiters:         make(map[uuid.UUID]chan bridge.AckFrame),
+		mux:             http.NewServeMux(),
+		wakeScheduler:   make(chan struct{}, 1),
 	}
 	s.routes()
 	s.hub.SetAckHandler(s.handleAck)
@@ -295,9 +320,18 @@ func (s *Server) processDueDeliveries(ctx context.Context) {
 		s.logger.Error("failed to list due deliveries", "error", err)
 		return
 	}
+	epMap := make(map[uuid.UUID]endpoint.Endpoint)
 	for _, ev := range due {
-		ep, err := s.endpoints.GetByID(ctx, ev.EndpointID)
-		if err != nil || ep.IsPaused || !s.hub.HasClients(ep.Slug) {
+		ep, ok := epMap[ev.EndpointID]
+		if !ok {
+			var err error
+			ep, err = s.endpoints.GetByID(ctx, ev.EndpointID)
+			if err != nil {
+				continue
+			}
+			epMap[ev.EndpointID] = ep
+		}
+		if ep.IsPaused || !s.hub.HasClients(ep.Slug) {
 			continue
 		}
 		s.logger.Info("delivery retry due", "event_id", ev.ID, "endpoint_id", ep.ID, "attempt", ev.AttemptCount+1)
@@ -328,7 +362,7 @@ func (s *Server) processReplayJobs(ctx context.Context) {
 			return
 		}
 		if ep.IsPaused || !s.hub.HasClients(ep.Slug) {
-			continue
+			return
 		}
 		batch, err := s.events.NextReplayJobEvents(ctx, job.ID, replayJobBatchSize)
 		if err != nil {
@@ -363,7 +397,7 @@ func (s *Server) processReplayJobs(ctx context.Context) {
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("POST /h/{slug}", s.handleIngest)
+	s.mux.HandleFunc("/h/{slug}", s.handleIngest)
 	s.mux.HandleFunc("POST /v1/auth/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("GET /v1/auth/me", s.handleMe)
@@ -1709,7 +1743,7 @@ func (s *Server) handleCreateFeedback(w http.ResponseWriter, r *http.Request) {
 	if createIn.Metadata == nil {
 		createIn.Metadata = make(map[string]any)
 	}
-	createIn.Metadata["ip"] = clientIP(r)
+	createIn.Metadata["ip"] = s.clientIP(r)
 	createIn.Metadata["user_agent"] = r.UserAgent()
 
 	if claims := s.extractClaims(r); claims != nil {
@@ -1863,7 +1897,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, message)
 		return
 	}
-	requestIP := clientIP(r)
+	requestIP := s.clientIP(r)
 	permitted, err := s.endpoints.PermitsIP(r.Context(), ep.ID, requestIP)
 	if err != nil {
 		s.logger.Error("failed to evaluate endpoint IP rules", "error", err, "endpoint_id", ep.ID)
@@ -2340,6 +2374,9 @@ func (s *Server) handleGetEndpointBySlug(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"endpoint":   s.endpointWithStats(r.Context(), ep),
 		"public_url": s.publicBase + "/h/" + ep.Slug,
@@ -2459,6 +2496,9 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	if limit <= 0 {
@@ -2481,6 +2521,9 @@ func (s *Server) handleListDeadLetters(w http.ResponseWriter, r *http.Request) {
 	if !s.canAccessEndpoint(r, ep) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
@@ -2616,6 +2659,9 @@ func (s *Server) handleListReplayJobs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	jobs, err := s.events.ListReplayJobsForEndpoint(r.Context(), ep.ID, limit)
 	if err != nil {
@@ -2653,6 +2699,9 @@ func (s *Server) handleSearchEvents(w http.ResponseWriter, r *http.Request) {
 	if !s.canAccessEndpoint(r, ep) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
+	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
 	}
 	filter, err := parseSearchFilter(r.URL.Query())
 	if err != nil {
@@ -2767,6 +2816,9 @@ func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
+	}
 	attempts, err := s.events.ListAttempts(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get attempts")
@@ -2866,6 +2918,9 @@ func (s *Server) handleTestEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !s.canMutateEndpoint(r, ep) {
+		ep.SecretKey = ""
+	}
 	raw := []byte(testPayloadJSON)
 	ev, err := s.events.CreateReceived(r.Context(), event.CreateInput{
 		ID:          uuid.New(),
@@ -2908,14 +2963,38 @@ func flattenQuery(q map[string][]string) map[string]string {
 	return out
 }
 
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+func (s *Server) isTrustedProxy(ipStr string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return false
 	}
+	addr = addr.Unmap()
+	for _, ip := range s.trustedIPs {
+		if ip == addr {
+			return true
+		}
+	}
+	for _, prefix := range s.trustedPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if s.isTrustedProxy(host) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			client := strings.TrimSpace(parts[0])
+			if client != "" {
+				return client
+			}
+		}
 	}
 	return host
 }

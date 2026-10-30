@@ -79,12 +79,14 @@ func main() {
 		Logger:        logger,
 		Evictor:       evictor,
 		AdminKey:      cfg.AdminAPIKey,
-		WebOrigin:     cfg.WebOrigin,
-		PublicBase:    cfg.PublicBaseURL,
-		MaxBodyBytes:  cfg.MaxBodyBytes,
+		WebOrigin:      cfg.WebOrigin,
+		PublicBase:     cfg.PublicBaseURL,
+		TrustedProxies: cfg.TrustedProxies,
+		MaxBodyBytes:   cfg.MaxBodyBytes,
 	})
 
 	pruner := retention.New(eventStore, systemStore, metricsCollector, logger)
+	pruner.SetRateWindowPruner(endpointStore)
 	go pruner.Run(ctx)
 	go serverAPI.RunDeliveryScheduler(ctx)
 

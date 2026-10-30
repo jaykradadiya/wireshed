@@ -69,6 +69,7 @@ export function CopyButton({
         )
       ) : null}
       {size?.startsWith('icon') ? null : <span>{copied ? copiedLabel : label}</span>}
+      <span className="sr-only" aria-live="polite">{copied ? copiedLabel : ''}</span>
     </Button>
   )
 }

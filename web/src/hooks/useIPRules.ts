@@ -6,7 +6,7 @@ export function useIPRules(endpointId: string | null) {
   const { data, error, isLoading, mutate } = useSWR(
     endpointId ? ['ip-rules', endpointId] : null,
     () => getIPRules(endpointId as string),
-    { refreshInterval: 15000 },
+    { revalidateOnFocus: true },
   )
 
   async function replace(rules: { cidr: string; action: 'allow' | 'block' }[]) {

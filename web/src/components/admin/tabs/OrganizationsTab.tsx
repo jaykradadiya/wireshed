@@ -25,6 +25,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { Kbd } from '@/components/ui/kbd'
 import { WorkspaceTeamMembers } from '../../workspaces/WorkspaceTeamMembers'
 
 type Props = {
@@ -402,8 +403,11 @@ export function OrganizationsTab({ organizations, onChanged, onError }: Props) {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="pt-2">
-              <AlertDialogCancel disabled={busy} className="cursor-pointer">
-                Cancel
+              <AlertDialogCancel disabled={busy} className="cursor-pointer gap-2 inline-flex items-center">
+                <span>Cancel</span>
+                <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                  Esc
+                </Kbd>
               </AlertDialogCancel>
               <AlertDialogAction
                 disabled={busy}

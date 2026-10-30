@@ -5,7 +5,7 @@ export function useDeadLetters(slug: string | null, opts?: { limit?: number; off
   const { data, error, isLoading, mutate } = useSWR(
     slug ? ['dead-letters', slug, opts?.limit, opts?.offset] : null,
     () => listDeadLetters(slug as string, opts),
-    { refreshInterval: 10000 },
+    { revalidateOnFocus: true },
   )
 
   async function discard(eventIds?: string[]) {

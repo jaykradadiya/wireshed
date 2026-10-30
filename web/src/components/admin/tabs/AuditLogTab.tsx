@@ -86,6 +86,10 @@ export function AuditLogTab({ organizations }: Props) {
           <div className="relative w-full sm:w-80">
             <SearchIcon className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
             <Input
+              name="audit-filter"
+              aria-label="Filter actions, actors, or resources"
+              autoComplete="off"
+              spellCheck={false}
               placeholder="Filter actions, actors, or resources…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}

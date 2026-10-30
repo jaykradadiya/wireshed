@@ -11,7 +11,10 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
   const { data, error, isLoading, mutate } = useSWR(
     ['endpoints', scope?.workspaceId],
     () => listEndpoints(scope),
-    { refreshInterval: 5000 },
+    {
+      revalidateOnFocus: true,
+      dedupingInterval: 0,
+    },
   )
 
   async function create(input: {
@@ -24,7 +27,20 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
     workspace_id?: string
   }) {
     const result = await createEndpoint(input)
-    await mutate()
+    if (result?.endpoint) {
+      await mutate(
+        (current) => {
+          const list = current ? [...current] : []
+          if (!list.some((e) => e.id === result.endpoint.id)) {
+            return [result.endpoint, ...list]
+          }
+          return list
+        },
+        { revalidate: true },
+      )
+    } else {
+      await mutate()
+    }
     return result
   }
 
@@ -53,13 +69,26 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
     },
   ) {
     const result = await patchEndpoint(id, input)
-    await mutate()
+    if (result?.endpoint) {
+      await mutate(
+        (current) => {
+          if (!current) return current
+          return current.map((e) => (e.id === id ? { ...e, ...result.endpoint } : e))
+        },
+        { revalidate: true },
+      )
+    } else {
+      await mutate()
+    }
     return result
   }
 
   async function remove(id: string) {
     await deleteEndpoint(id)
-    await mutate()
+    await mutate(
+      (current) => (current ? current.filter((e) => e.id !== id) : current),
+      { revalidate: true },
+    )
   }
 
   return {

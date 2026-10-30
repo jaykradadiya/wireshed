@@ -943,7 +943,13 @@ func (s *Store) ValidateAPIToken(ctx context.Context, raw string) (TokenContext,
 	}
 	tokenID := tc.TokenID
 	go func(id uuid.UUID) {
-		_, _ = s.pool.Exec(context.Background(), `UPDATE workspace_api_tokens SET last_used_at = NOW() WHERE id = $1`, id)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = s.pool.Exec(bgCtx, `
+			UPDATE workspace_api_tokens
+			SET last_used_at = NOW()
+			WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')
+		`, id)
 	}(tokenID)
 	return tc, nil
 }

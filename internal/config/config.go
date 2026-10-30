@@ -19,22 +19,24 @@ const (
 	DefaultWriteTimeout  = 0
 	DefaultIdleTimeout   = 60 * time.Second
 	DefaultShutdownWait  = 15 * time.Second
-	DefaultDBPort        = "5432"
-	DefaultDBSSLMode     = "disable"
+	DefaultDBPort         = "5432"
+	DefaultDBSSLMode      = "disable"
+	DefaultTrustedProxies = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 )
 
 type Config struct {
-	DatabaseURL   string
-	HTTPAddr      string
-	AdminAPIKey   string
-	WebOrigin     string
-	PublicBaseURL string
-	MaxBodyBytes  int64
-	PGMaxConns    int32
-	ReadTimeout   time.Duration
-	WriteTimeout  time.Duration
-	IdleTimeout   time.Duration
-	ShutdownWait  time.Duration
+	DatabaseURL    string
+	HTTPAddr       string
+	AdminAPIKey    string
+	WebOrigin      string
+	PublicBaseURL  string
+	TrustedProxies string
+	MaxBodyBytes   int64
+	PGMaxConns     int32
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	ShutdownWait   time.Duration
 }
 
 func Load() (Config, error) {
@@ -50,9 +52,10 @@ func Load() (Config, error) {
 		DatabaseURL:   dbURL,
 		HTTPAddr:      getenv("HTTP_ADDR", DefaultHTTPAddr),
 		AdminAPIKey:   adminKey,
-		WebOrigin:     getenv("WEB_ORIGIN", DefaultWebOrigin),
-		PublicBaseURL: getenv("PUBLIC_BASE_URL", DefaultPublicBaseURL),
-		MaxBodyBytes:  DefaultMaxBodyBytes,
+		WebOrigin:      getenv("WEB_ORIGIN", DefaultWebOrigin),
+		PublicBaseURL:  getenv("PUBLIC_BASE_URL", DefaultPublicBaseURL),
+		TrustedProxies: getenv("TRUSTED_PROXIES", DefaultTrustedProxies),
+		MaxBodyBytes:   DefaultMaxBodyBytes,
 		PGMaxConns:    DefaultPGMaxConns,
 		ReadTimeout:   DefaultReadTimeout,
 		WriteTimeout:  DefaultWriteTimeout,

@@ -238,7 +238,7 @@ export function EventFeedTable({
                           >
                             {replayingId === row.event.id ? (
                               <>
-                                <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
+                                <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                                 <span>Replaying…</span>
                               </>
                             ) : (

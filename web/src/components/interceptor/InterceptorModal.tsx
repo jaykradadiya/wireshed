@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Kbd } from '@/components/ui/kbd'
 import { CopyButton } from '../ui/CopyButton'
 import { useInterceptor } from '../../hooks/useInterceptor'
 import { toast } from 'sonner'
@@ -71,8 +72,8 @@ export function InterceptorModal({ open, onOpenChange }: Props) {
           {available ? (
             <div className="flex items-start gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-800 dark:text-emerald-300 shadow-xs">
               <div className="relative mt-0.5 shrink-0 flex items-center justify-center">
-                <span className="absolute inline-flex size-3 animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <CheckCircle2Icon className="relative size-5 text-emerald-600 dark:text-emerald-400" />
+                <span className="absolute inline-flex size-3 animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
+                <CheckCircle2Icon className="relative size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               </div>
               <div className="space-y-1 text-xs min-w-0">
                 <div className="flex items-center gap-2 font-semibold text-emerald-950 dark:text-emerald-200">
@@ -181,14 +182,23 @@ export function InterceptorModal({ open, onOpenChange }: Props) {
             size="sm"
             onClick={handleCheck}
             disabled={checking}
-            className="gap-2 text-xs h-9 rounded-xl cursor-pointer active:scale-95 transition-all"
+            className="gap-2 text-xs h-9 rounded-xl cursor-pointer active:scale-95 transition-[color,background-color,border-color,box-shadow,transform]"
           >
-            <RefreshCwIcon className={`size-3.5 ${checking ? 'animate-spin' : ''}`} />
+            <RefreshCwIcon className={`size-3.5 ${checking ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
             <span>{checking ? 'Testing Bridge…' : 'Test Bridge Connection'}</span>
           </Button>
 
-          <Button type="button" variant="default" size="sm" onClick={() => onOpenChange(false)} className="h-9 rounded-xl font-medium cursor-pointer active:scale-95 transition-all shadow-xs text-xs">
-            Done
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="h-9 gap-2 rounded-xl font-medium cursor-pointer active:scale-95 transition-[color,background-color,border-color,box-shadow,transform] shadow-xs text-xs inline-flex items-center"
+          >
+            <span>Done</span>
+            <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-primary-foreground/20 text-primary-foreground border-0 font-mono">
+              Esc
+            </Kbd>
           </Button>
         </DialogFooter>
       </DialogContent>

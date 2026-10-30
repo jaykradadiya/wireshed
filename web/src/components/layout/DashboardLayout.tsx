@@ -56,6 +56,12 @@ export function DashboardLayout({
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-background font-sans text-sm text-foreground selection:bg-emerald-500/20">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground focus:shadow-md focus:outline-none"
+      >
+        Skip to content
+      </a>
       {/* Ambient Ethereal Glow Mesh (Vanguard Archetype) */}
       <div
         className="pointer-events-none fixed -top-48 left-1/2 -translate-x-1/2 h-[480px] w-[1000px] rounded-full bg-gradient-to-b from-emerald-500/8 via-sky-500/4 to-transparent blur-[140px]"
@@ -70,7 +76,7 @@ export function DashboardLayout({
               exitImpersonation()
               window.location.reload()
             }}
-            className="font-medium underline hover:text-amber-500 cursor-pointer"
+            className="font-medium underline hover:text-amber-500 cursor-pointer rounded px-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-500"
           >
             Exit Impersonation
           </button>
@@ -99,7 +105,7 @@ export function DashboardLayout({
         onOpenOrgSettings={onOpenOrgSettings}
         onOpenWorkspaceSettings={onOpenWorkspaceSettings}
       />
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
+      <main id="main-content" className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
     </div>
   )
 }

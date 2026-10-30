@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Kbd } from '@/components/ui/kbd'
 import { submitFeedback } from '../../lib/api'
 import { toast } from 'sonner'
 import type { FeedbackCategory, FeedbackItem, FeedbackSeverity, User } from '../../types'
@@ -306,19 +307,20 @@ export function FeedbackModal({ open, onOpenChange, user, activeEndpointSlug }: 
               </div>
               <textarea
                 id={descId}
+                name="feedback-description"
                 rows={3}
                 placeholder={
                   category === 'bug'
-                    ? 'Describe what happened, steps to reproduce, and what you expected...'
+                    ? 'Describe what happened, steps to reproduce, and what you expected…'
                     : category === 'feature_request'
-                    ? 'Explain the feature you would like to see and why it would be helpful...'
-                    : 'Tell us how we can make WireShed better for you...'
+                    ? 'Explain the feature you would like to see and why it would be helpful…'
+                    : 'Tell us how we can make WireShed better for you…'
                 }
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={5000}
                 required
-                className="w-full rounded-xl border border-border/80 bg-background p-3 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-y min-h-[85px] leading-relaxed"
+                className="w-full rounded-xl border border-border/80 bg-background p-3 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary resize-y min-h-[85px] leading-relaxed"
               />
             </div>
 
@@ -334,6 +336,9 @@ export function FeedbackModal({ open, onOpenChange, user, activeEndpointSlug }: 
               </div>
               <Input
                 id={emailId}
+                name="email"
+                autoComplete="email"
+                spellCheck={false}
                 type="email"
                 placeholder="your.email@example.com"
                 value={contactEmail}
@@ -370,9 +375,12 @@ export function FeedbackModal({ open, onOpenChange, user, activeEndpointSlug }: 
                 size="sm"
                 onClick={() => onOpenChange(false)}
                 disabled={submitting}
-                className="h-9 rounded-xl cursor-pointer active:scale-95 transition-all text-xs"
+                className="h-9 gap-2 rounded-xl cursor-pointer active:scale-95 transition-all text-xs inline-flex items-center"
               >
-                Cancel
+                <span>Cancel</span>
+                <Kbd className="rounded px-1.5 py-0.5 text-[10px] bg-muted/80 border border-border/80 text-muted-foreground font-mono">
+                  Esc
+                </Kbd>
               </Button>
               <Button
                 type="submit"

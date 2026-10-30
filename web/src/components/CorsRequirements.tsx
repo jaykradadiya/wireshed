@@ -44,10 +44,15 @@ export function CorsRequirements({ storageKey = DISMISS_KEY, onOpenInstall, comp
     if (interceptorActive) {
       return (
         <>
-          <div className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+          <button
+            type="button"
+            onClick={handleOpenInstall}
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/15 cursor-pointer transition-colors"
+            title="WireShed Interceptor Extension connected (click to configure)"
+          >
             <CheckCircle2Icon className="size-2.5 text-emerald-600 dark:text-emerald-400" />
             <span>CORS Bypassed</span>
-          </div>
+          </button>
           <InterceptorModal open={modalOpen} onOpenChange={setModalOpen} />
         </>
       )

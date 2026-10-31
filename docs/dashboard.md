@@ -67,7 +67,7 @@ Status meanings: [system-design.md](./system-design.md#queue--retry).
 
 ### Super Admin console
 
-Visible when `user.role === 'super_admin'`. Scripts may use `X-Admin-Key` / `ADMIN_API_KEY` against `/v1/admin/*`.
+Visible when `user.role === 'super_admin'`.
 
 | Tab | Purpose |
 | --- | --- |

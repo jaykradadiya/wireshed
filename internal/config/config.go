@@ -27,7 +27,7 @@ const (
 type Config struct {
 	DatabaseURL    string
 	HTTPAddr       string
-	AdminAPIKey    string
+	JWTSecret      string
 	WebOrigin      string
 	PublicBaseURL  string
 	TrustedProxies string
@@ -44,14 +44,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	adminKey := os.Getenv("ADMIN_API_KEY")
-	if adminKey == "" {
-		return Config{}, fmt.Errorf("ADMIN_API_KEY is required")
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		return Config{}, fmt.Errorf("JWT_SECRET is required")
 	}
 	cfg := Config{
 		DatabaseURL:   dbURL,
 		HTTPAddr:      getenv("HTTP_ADDR", DefaultHTTPAddr),
-		AdminAPIKey:   adminKey,
+		JWTSecret:     jwtSecret,
 		WebOrigin:      getenv("WEB_ORIGIN", DefaultWebOrigin),
 		PublicBaseURL:  getenv("PUBLIC_BASE_URL", DefaultPublicBaseURL),
 		TrustedProxies: getenv("TRUSTED_PROXIES", DefaultTrustedProxies),

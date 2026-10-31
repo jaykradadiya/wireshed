@@ -37,13 +37,13 @@
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| GET | `/v1/admin/metrics` | `super_admin` \| `X-Admin-Key` | DB size, table counts, Go heap RAM, active WS |
-| GET | `/v1/admin/users` | `super_admin` \| `X-Admin-Key` | List all registered users |
-| POST | `/v1/admin/users/{id}/impersonate`| `super_admin` \| `X-Admin-Key` | Issue short-lived token to view app as that user |
-| GET | `/v1/admin/config` | `super_admin` \| `X-Admin-Key` | View dynamic retention hours and DB size limit |
-| PATCH | `/v1/admin/config` | `super_admin` \| `X-Admin-Key` | Update retention hours or max DB size threshold |
-| GET | `/v1/admin/endpoints` | `super_admin` \| `X-Admin-Key` | Inspect all anonymous and user endpoints |
-| GET | `/v1/admin/organizations` | `super_admin` \| `X-Admin-Key` | List all organizations |
+| GET | `/v1/admin/metrics` | `super_admin` | DB size, table counts, Go heap RAM, active WS |
+| GET | `/v1/admin/users` | `super_admin` | List all registered users |
+| POST | `/v1/admin/users/{id}/impersonate`| `super_admin` | Issue short-lived token to view app as that user |
+| GET | `/v1/admin/config` | `super_admin` | View dynamic retention hours and DB size limit |
+| PATCH | `/v1/admin/config` | `super_admin` | Update retention hours or max DB size threshold |
+| GET | `/v1/admin/endpoints` | `super_admin` | Inspect all anonymous and user endpoints |
+| GET | `/v1/admin/organizations` | `super_admin` | List all organizations |
 
 ### Organizations and workspaces (advanced)
 

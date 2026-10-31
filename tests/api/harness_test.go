@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,9 +19,9 @@ import (
 	"github.com/wireshed/wireshed/internal/organization"
 	"github.com/wireshed/wireshed/internal/system"
 	"github.com/wireshed/wireshed/tests/testutil"
-)
 
-const testAdminKey = "test-admin-key"
+	"github.com/google/uuid"
+)
 
 type fakeHub struct {
 	mu         sync.Mutex
@@ -117,7 +118,6 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 		Hub:           hub,
 		Pinger:        pool,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		AdminKey:      testAdminKey,
 		WebOrigin:     webOrigin,
 		PublicBase:    "http://localhost:8080",
 		MaxBodyBytes:  1 << 20,
@@ -138,13 +138,41 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 func (e *testEnv) adminReq(t *testing.T, method, path string, body io.Reader) *http.Response {
 	t.Helper()
 	req := httptest.NewRequest(method, path, body)
-	req.Header.Set("X-Admin-Key", testAdminKey)
+	req.Header.Set("Authorization", "Bearer "+e.superAdminToken(t))
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	rec := httptest.NewRecorder()
 	e.handler.ServeHTTP(rec, req)
 	return rec.Result()
+}
+
+// superAdminToken reuses the existing super admin (only one is allowed) or creates one.
+func (e *testEnv) superAdminToken(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	users, err := e.users.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admin *auth.User
+	for i := range users {
+		if users[i].Role == auth.RoleSuperAdmin {
+			admin = &users[i]
+		}
+	}
+	if admin == nil {
+		u, err := e.users.CreateUser(ctx, "test-super-admin@wireshed.dev", "password123", auth.RoleSuperAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admin = &u
+	}
+	token, err := e.users.GenerateToken(*admin, false, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
 }
 
 func (e *testEnv) authReq(t *testing.T, token, method, path string, body io.Reader) *http.Response {

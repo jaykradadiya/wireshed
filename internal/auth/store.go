@@ -57,9 +57,6 @@ type Store struct {
 }
 
 func NewStore(pool *pgxpool.Pool, jwtSecret string) *Store {
-	if jwtSecret == "" {
-		jwtSecret = "wireshed-default-jwt-secret-do-not-use-prod"
-	}
 	return &Store{
 		pool:      pool,
 		jwtSecret: []byte(jwtSecret),
@@ -204,13 +201,6 @@ func (s *Store) Impersonate(ctx context.Context, adminID, targetUserID uuid.UUID
 		return User{}, "", ErrForbidden
 	}
 	return s.issueImpersonationToken(ctx, targetUserID, adminID)
-}
-
-// ImpersonateAsSystem issues an impersonation token on behalf of the
-// process-level admin API key. Callers MUST have already verified the key
-// (see adminOnly) before calling this; it performs no additional role check.
-func (s *Store) ImpersonateAsSystem(ctx context.Context, targetUserID uuid.UUID) (User, string, error) {
-	return s.issueImpersonationToken(ctx, targetUserID, uuid.Nil)
 }
 
 func (s *Store) issueImpersonationToken(ctx context.Context, targetUserID, originalAdmin uuid.UUID) (User, string, error) {

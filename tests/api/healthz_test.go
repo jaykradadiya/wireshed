@@ -38,7 +38,6 @@ func TestHealthzUnavailableWhenDBDown(t *testing.T) {
 		Hub:          hub,
 		Pinger:       stubPinger{err: errors.New("connection refused")},
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		AdminKey:     testAdminKey,
 		WebOrigin:    "http://localhost:5173",
 		PublicBase:   "http://localhost:8080",
 		MaxBodyBytes: 1 << 20,

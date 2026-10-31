@@ -11,7 +11,7 @@ func TestCORSAllowsConfiguredOrigin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/v1/endpoints", nil)
 	req.Header.Set("Origin", "http://localhost:5173")
 	req.Header.Set("Access-Control-Request-Method", "GET")
-	req.Header.Set("Access-Control-Request-Headers", "X-Admin-Key, Content-Type")
+	req.Header.Set("Access-Control-Request-Headers", "Authorization, Content-Type")
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, req)
 	res := rec.Result()

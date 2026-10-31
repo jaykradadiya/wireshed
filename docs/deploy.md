@@ -42,7 +42,7 @@ Required:
 
 | Variable | Purpose |
 | --- | --- |
-| `ADMIN_API_KEY` | Dashboard / admin API auth (`X-Admin-Key`) |
+| `JWT_SECRET` | Signs login tokens (`openssl rand -hex 32`); changing it logs everyone out |
 | Database | See below |
 
 Database — **either** a full URL **or** discrete parts (`DATABASE_URL` wins if set):
@@ -94,7 +94,7 @@ Vite listens on `http://localhost:5173` and proxies `/v1`, `/h`, `/healthz` to `
 ```env
 WEB_ORIGIN=http://localhost:5173,https://wireshed.jayradadiya.workers.dev
 PUBLIC_BASE_URL=http://localhost:8080
-ADMIN_API_KEY=dev-admin-key
+JWT_SECRET=dev-jwt-secret
 ```
 
 **Production (same origin)**
@@ -102,7 +102,7 @@ ADMIN_API_KEY=dev-admin-key
 ```env
 WEB_ORIGIN=https://hooks.example.com
 PUBLIC_BASE_URL=https://hooks.example.com
-ADMIN_API_KEY=<strong-secret>
+JWT_SECRET=<strong-secret>
 ```
 
 Build the UI with `cd web && npm ci && npm run build`, then serve `web/dist` behind Caddy/nginx on that host.

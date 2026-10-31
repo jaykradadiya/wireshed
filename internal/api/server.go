@@ -31,7 +31,6 @@ import (
 )
 
 const (
-	adminHeaderKey           = "X-Admin-Key"
 	endpointTokenHeaderKey   = "X-Endpoint-Token"
 	workspaceTokenHeaderKey  = "X-Workspace-Token"
 	deviceIDHeaderKey        = "X-Device-ID"
@@ -103,7 +102,6 @@ type UserStore interface {
 	GetByID(ctx context.Context, id uuid.UUID) (auth.User, error)
 	ListUsers(ctx context.Context) ([]auth.User, error)
 	Impersonate(ctx context.Context, adminID, targetUserID uuid.UUID) (auth.User, string, error)
-	ImpersonateAsSystem(ctx context.Context, targetUserID uuid.UUID) (auth.User, string, error)
 	ParseToken(tokenStr string) (auth.Claims, error)
 	CountSuperAdmins(ctx context.Context) (int, error)
 }
@@ -187,7 +185,6 @@ type Server struct {
 	pinger        Pinger
 	logger        *slog.Logger
 	evictor       *event.Evictor
-	adminKey        string
 	webOrigin       string
 	publicBase      string
 	maxBodyBytes    int64
@@ -211,7 +208,6 @@ type Options struct {
 	Pinger         Pinger
 	Logger         *slog.Logger
 	Evictor        *event.Evictor
-	AdminKey       string
 	WebOrigin      string
 	PublicBase     string
 	TrustedProxies string
@@ -250,7 +246,6 @@ func NewServer(opts Options) *Server {
 		pinger:          opts.Pinger,
 		logger:          opts.Logger,
 		evictor:         opts.Evictor,
-		adminKey:        opts.AdminKey,
 		webOrigin:       opts.WebOrigin,
 		publicBase:      strings.TrimRight(opts.PublicBase, "/"),
 		trustedIPs:      trustedIPs,
@@ -531,17 +526,7 @@ func tokenAllows(tc *organization.TokenContext, scope string, endpointID uuid.UU
 
 func (s *Server) isSuperAdmin(r *http.Request) bool {
 	claims := s.extractClaims(r)
-	if claims != nil {
-		return claims.Role == auth.RoleSuperAdmin
-	}
-	if s.adminKey != "" {
-		given := []byte(r.Header.Get(adminHeaderKey))
-		if len(given) > 0 {
-			expected := []byte(s.adminKey)
-			return subtle.ConstantTimeCompare(given, expected) == 1
-		}
-	}
-	return false
+	return claims != nil && claims.Role == auth.RoleSuperAdmin
 }
 
 func (s *Server) canMutateEndpoint(r *http.Request, ep endpoint.Endpoint) bool {
@@ -640,7 +625,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			if reqHeaders != "" {
 				w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
 			} else {
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Key, X-Endpoint-Token, X-Workspace-Token, X-Device-ID, Authorization, *")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Endpoint-Token, X-Workspace-Token, X-Device-ID, Authorization, *")
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
@@ -1435,20 +1420,7 @@ func (s *Server) handleAdminImpersonate(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	var (
-		target  auth.User
-		token   string
-		actorID *uuid.UUID
-		reason  string
-	)
-	if claims != nil {
-		target, token, err = s.users.Impersonate(r.Context(), claims.UserID, targetID)
-		actorID = &claims.UserID
-	} else {
-		// Reached only via adminOnly's X-Admin-Key check.
-		target, token, err = s.users.ImpersonateAsSystem(r.Context(), targetID)
-		reason = "admin_api_key"
-	}
+	target, token, err := s.users.Impersonate(r.Context(), claims.UserID, targetID)
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
@@ -1460,7 +1432,7 @@ func (s *Server) handleAdminImpersonate(w http.ResponseWriter, r *http.Request) 
 		writeError(w, status, err.Error())
 		return
 	}
-	_ = s.organizations.Audit(r.Context(), nil, actorID, "user.impersonated", "user", &targetID, reason)
+	_ = s.organizations.Audit(r.Context(), nil, &claims.UserID, "user.impersonated", "user", &targetID, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"target_user": target,
 		"token":       token,

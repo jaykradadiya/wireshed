@@ -56,7 +56,7 @@ func main() {
 
 	endpointStore := endpoint.NewStore(pool)
 	eventStore := event.NewStore(pool)
-	authStore := auth.NewStore(pool, cfg.AdminAPIKey)
+	authStore := auth.NewStore(pool, cfg.JWTSecret)
 	systemStore := system.NewStore(pool)
 	organizationStore := organization.NewStore(pool)
 	feedbackStore := feedback.NewStore(pool)
@@ -78,7 +78,6 @@ func main() {
 		Pinger:        pool,
 		Logger:        logger,
 		Evictor:       evictor,
-		AdminKey:      cfg.AdminAPIKey,
 		WebOrigin:      cfg.WebOrigin,
 		PublicBase:     cfg.PublicBaseURL,
 		TrustedProxies: cfg.TrustedProxies,

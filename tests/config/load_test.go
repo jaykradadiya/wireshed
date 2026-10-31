@@ -8,7 +8,7 @@ import (
 )
 
 func TestLoadDatabaseURLWins(t *testing.T) {
-	t.Setenv("ADMIN_API_KEY", "k")
+	t.Setenv("JWT_SECRET", "j")
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db?sslmode=disable")
 	t.Setenv("DB_HOST", "ignored")
 	t.Setenv("DB_USER", "ignored")
@@ -23,7 +23,7 @@ func TestLoadDatabaseURLWins(t *testing.T) {
 }
 
 func TestLoadFromDBParts(t *testing.T) {
-	t.Setenv("ADMIN_API_KEY", "k")
+	t.Setenv("JWT_SECRET", "j")
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("DB_HOST", "db.example")
 	t.Setenv("DB_PORT", "6543")
@@ -47,7 +47,7 @@ func TestLoadFromDBParts(t *testing.T) {
 }
 
 func TestLoadMissingDatabaseConfig(t *testing.T) {
-	t.Setenv("ADMIN_API_KEY", "k")
+	t.Setenv("JWT_SECRET", "j")
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("DB_HOST", "")
 	t.Setenv("DB_USER", "")
@@ -61,11 +61,11 @@ func TestLoadMissingDatabaseConfig(t *testing.T) {
 	}
 }
 
-func TestLoadRequiresAdminKey(t *testing.T) {
-	t.Setenv("ADMIN_API_KEY", "")
+func TestLoadRequiresJWTSecret(t *testing.T) {
+	t.Setenv("JWT_SECRET", "")
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db?sslmode=disable")
 	_, err := config.Load()
-	if err == nil || !strings.Contains(err.Error(), "ADMIN_API_KEY") {
+	if err == nil || !strings.Contains(err.Error(), "JWT_SECRET") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

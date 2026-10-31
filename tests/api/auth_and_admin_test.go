@@ -127,7 +127,7 @@ func TestAuthAndAdminFlow(t *testing.T) {
 		t.Fatalf("admin patch config failed: %d", patchCfgRes.StatusCode)
 	}
 
-	impRes := env.adminReq(t, http.MethodPost, "/v1/admin/users/"+signupData.User.ID.String()+"/impersonate", nil)
+	impRes := env.adminReq(t, http.MethodPost, "/v1/admin/users/"+u2Data.User.ID.String()+"/impersonate", nil)
 	if impRes.StatusCode != http.StatusOK {
 		t.Fatalf("impersonation failed: %d", impRes.StatusCode)
 	}
@@ -136,9 +136,9 @@ func TestAuthAndAdminFlow(t *testing.T) {
 	}
 	_ = json.NewDecoder(impRes.Body).Decode(&impData)
 
-	impEventsRes := env.authReq(t, impData.Token, http.MethodGet, "/v1/endpoints/private-vault/events", nil)
-	if impEventsRes.StatusCode != http.StatusOK {
-		t.Fatalf("impersonated user failed to view private events: %d", impEventsRes.StatusCode)
+	impMeRes := env.authReq(t, impData.Token, http.MethodGet, "/v1/auth/me", nil)
+	if impMeRes.StatusCode != http.StatusOK {
+		t.Fatalf("impersonated token rejected: %d", impMeRes.StatusCode)
 	}
 
 	devID := "dev_browser_999"

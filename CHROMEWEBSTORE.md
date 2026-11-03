@@ -1,7 +1,10 @@
 # Chrome Web Store Listing — WireShed Interceptor
 
 > Generated: 2026-11-02
+> Published: 2026-11-03
 > Extension Version: 1.1.0
+> Extension ID: `ihhganipdaackglgkaginoefenfllome`
+> Store URL: https://chromewebstore.google.com/detail/wireshed-interceptor/ihhganipdaackglgkaginoefenfllome
 > Manifest Version: 3
 
 ---

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   ClockIcon,
-  DownloadIcon,
+  ExternalLinkIcon,
   KeyRoundIcon,
   LaptopIcon,
   PuzzleIcon,
@@ -378,10 +378,14 @@ export function EndpointPanel({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 rounded-lg text-xs font-medium cursor-pointer shadow-2xs">
-                        <a href="/wireshed-interceptor.zip" download="wireshed-interceptor.zip">
-                          <DownloadIcon className="size-3.5" />
-                          <span>Download .zip</span>
+                      <Button asChild size="sm" className="h-8 gap-1.5 rounded-lg text-xs font-medium cursor-pointer shadow-2xs bg-emerald-600 hover:bg-emerald-500 text-white">
+                        <a
+                          href="https://chromewebstore.google.com/detail/wireshed-interceptor/ihhganipdaackglgkaginoefenfllome"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLinkIcon className="size-3.5" />
+                          <span>Add to Chrome</span>
                         </a>
                       </Button>
                       <Button
@@ -392,7 +396,7 @@ export function EndpointPanel({
                         onClick={() => setInterceptorModalOpen(true)}
                       >
                         <PuzzleIcon className="size-3.5 text-sky-500" />
-                        <span>Installation Guide</span>
+                        <span>Setup Guide / Zip</span>
                       </Button>
                     </div>
                   </div>

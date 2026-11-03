@@ -3,6 +3,7 @@ import {
   AlertCircleIcon,
   CheckCircle2Icon,
   DownloadIcon,
+  ExternalLinkIcon,
   FolderArchiveIcon,
   RefreshCwIcon,
   WebhookIcon,
@@ -104,18 +105,46 @@ export function InterceptorModal({ open, onOpenChange }: Props) {
             </div>
           )}
 
-          {/* Download Action Card */}
+          {/* Option 1: Chrome Web Store (Recommended 1-Click Install) */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 shadow-xs">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold text-base">
+                🌐
+              </div>
+              <div className="truncate">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">Chrome Web Store</span>
+                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/20 text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold rounded-full px-1.5 py-0">
+                    Recommended
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-muted-foreground">1-click install · Auto-updates · No dev mode required</div>
+              </div>
+            </div>
+            <Button asChild size="sm" className="gap-1.5 shrink-0 h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-all cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white">
+              <a
+                href="https://chromewebstore.google.com/detail/wireshed-interceptor/ihhganipdaackglgkaginoefenfllome"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLinkIcon className="size-3.5" />
+                <span>Add to Chrome</span>
+              </a>
+            </Button>
+          </div>
+
+          {/* Option 2: Download Zip / Manual Developer Mode */}
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/80 bg-muted/20 p-3.5 shadow-xs">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-background border border-border/80 text-foreground shadow-2xs">
                 <FolderArchiveIcon className="size-5 text-primary" />
               </div>
               <div className="truncate">
-                <div className="text-xs font-semibold text-foreground">wireshed-interceptor.zip</div>
-                <div className="text-[11px] text-muted-foreground">Chrome / Brave / Edge / Arc (Manifest V3) · ~6 KB</div>
+                <div className="text-xs font-semibold text-foreground">Manual Offline Archive</div>
+                <div className="text-[11px] text-muted-foreground">wireshed-interceptor.zip · For air-gapped or offline dev</div>
               </div>
             </div>
-            <Button asChild size="sm" className="gap-2 shrink-0 h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-all cursor-pointer">
+            <Button asChild size="sm" variant="outline" className="gap-2 shrink-0 h-9 rounded-xl font-medium shadow-xs active:scale-[0.98] transition-all cursor-pointer">
               <a href="/wireshed-interceptor.zip" download="wireshed-interceptor.zip">
                 <DownloadIcon className="size-3.5" />
                 <span>Download .zip</span>

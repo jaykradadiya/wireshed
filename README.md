@@ -2,6 +2,13 @@
 
 Self-hostable webhook ingest, inspect, and localhost forward via a browser bridge.
 
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-WireShed_Interceptor-10b981?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/wireshed-interceptor/ihhganipdaackglgkaginoefenfllome)
+
+## Browser Extension (WireShed Interceptor)
+
+To stream webhooks from your browser directly to `localhost` without CORS or Private Network Access restrictions:
+- **[Install WireShed Interceptor on Chrome Web Store](https://chromewebstore.google.com/detail/wireshed-interceptor/ihhganipdaackglgkaginoefenfllome)** (1-click install)
+
 ## Quickstart
 
 ```bash

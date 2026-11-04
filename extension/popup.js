@@ -2,8 +2,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const isTabMode = window.location.search.includes('mode=tab')
   const btnExpand = document.getElementById('btn-expand')
 
-  if (isTabMode && btnExpand) {
-    btnExpand.style.display = 'none'
+  if (isTabMode) {
+    document.body.classList.add('tab')
     document.title = 'WireShed Interceptor — Live Inspector'
   }
 
@@ -78,6 +78,101 @@ document.addEventListener('DOMContentLoaded', () => {
     return curl
   }
 
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  const STATUS_TEXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content' }
+
+  function highlightJson(text) {
+    const re = /"(?:\\.|[^"\\])*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b/g
+    let out = ''
+    let last = 0
+    let m
+    while ((m = re.exec(text))) {
+      const cls = m[0][0] === '"' ? (m[1] ? 'k' : 's') : /^[-\d]/.test(m[0]) ? 'n' : 'b'
+      out += esc(text.slice(last, m.index)) + `<span class="j-${cls}">${esc(m[0])}</span>`
+      last = re.lastIndex
+    }
+    return out + esc(text.slice(last))
+  }
+
+  const eventName = (item) => `${item.method || 'POST'} ${String(item.url).replace(/^https?:\/\//, '')}`
+
+  const tList = document.getElementById('t-list')
+  const tMain = document.getElementById('t-main')
+  let selectedId = null
+
+  if (isTabMode) {
+    // Move the existing nodes (and their handlers / live updates) into the tab layout
+    document.getElementById('t-actions')?.append(btnCopyLogs, btnClear)
+    document.getElementById('t-right')?.append(document.querySelector('.metrics-grid'), document.querySelector('.nav-actions a'))
+    document.getElementById('t-ver').textContent = 'v' + (chrome.runtime?.getManifest?.().version || '')
+  }
+
+  function renderTab() {
+    const logs = currentLogs
+    if (!logs.length) {
+      tList.innerHTML = ''
+      tMain.innerHTML = '<div class="empty-state">No webhook forwards captured yet<div class="empty-sub">Forward events from the WireShed dashboard to inspect and replay them here.</div></div>'
+      return
+    }
+    const item = logs.find((l) => l.id === selectedId) || logs[0]
+    selectedId = item.id
+
+    tList.innerHTML = logs.map((l) => {
+      const ok = l.status_code >= 200 && l.status_code < 400
+      const color = ok ? 'var(--success)' : 'var(--danger)'
+      const code = l.status_code === 0 ? 'ERR' : `${l.status_code}${STATUS_TEXT[l.status_code] ? ' ' + STATUS_TEXT[l.status_code] : ''}`
+      const time = new Date(l.timestamp).toLocaleTimeString([], { hour12: false })
+      return `<div class="t-card${l.id === item.id ? ' active' : ''}" data-id="${esc(l.id)}">
+        <div class="t-status" style="color:${color}">● ${ok ? 'FORWARDED' : 'FAILED'} (${esc(code)})</div>
+        <div class="t-name">${esc(eventName(l))}</div>
+        <div class="t-meta">${time} • ${l.duration_ms}ms</div>
+      </div>`
+    }).join('')
+    tList.querySelectorAll('.t-card').forEach((el) => el.addEventListener('click', () => {
+      selectedId = el.dataset.id
+      renderTab()
+    }))
+
+    const raw = item.body || item.body_preview || ''
+    let bodyHtml = raw ? esc(raw) : '(Empty body)'
+    try { bodyHtml = highlightJson(JSON.stringify(JSON.parse(raw), null, 2)) } catch { /* show raw text */ }
+    const headers = item.headers && Object.keys(item.headers).length ? JSON.stringify(item.headers, null, 2) : '(No custom headers)'
+
+    tMain.innerHTML = `
+      <div class="t-head">
+        <div>
+          <h2>${esc(eventName(item))}</h2>
+          <div class="t-sub">Delivered to: <code>${esc(item.url)}</code></div>
+          ${item.event_id ? `<div class="t-sub">Event ID: <code>${esc(item.event_id)}</code></div>` : ''}
+        </div>
+        <div class="t-btns">
+          <button type="button" class="btn-action" id="t-curl">Copy cURL</button>
+          <button type="button" class="btn-action" id="t-body">Copy body</button>
+          <button type="button" class="btn-replay" id="t-replay">⟳ Replay to Localhost</button>
+        </div>
+      </div>
+      ${item.error ? `<div class="detail-section error-banner" style="margin-bottom:14px">⚠ ${esc(item.error)}</div>` : ''}
+      <div class="code-box t-code">${bodyHtml}</div>
+      <div class="detail-label">Request Headers</div>
+      <div class="code-box t-code">${esc(headers)}</div>`
+
+    const copy = (btn, text) => navigator.clipboard.writeText(text).then(() => {
+      const label = btn.textContent
+      btn.textContent = 'Copied!'
+      setTimeout(() => { btn.textContent = label }, 1500)
+    })
+    document.getElementById('t-curl').addEventListener('click', (e) => copy(e.currentTarget, generateCurl(item)))
+    document.getElementById('t-body').addEventListener('click', (e) => copy(e.currentTarget, raw))
+    document.getElementById('t-replay').addEventListener('click', (e) => {
+      e.currentTarget.disabled = true
+      e.currentTarget.textContent = 'Replaying…'
+      chrome.runtime.sendMessage(
+        { action: 'forward', payload: { method: item.method, url: item.url, headers: item.headers, raw_body: raw, event_id: item.event_id } },
+        () => { selectedId = null; loadData() } // new entry lands on top; select it
+      )
+    })
+  }
+
   function render(stats, logs) {
     currentStats = stats || {}
     currentLogs = Array.isArray(logs) ? logs : []
@@ -100,6 +195,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const avg = total > 0 ? Math.round(totalMs / total) : 0
       mSpeed.textContent = `${avg}ms`
     }
+
+    if (isTabMode) return renderTab()
 
     if (targetCard && targetUrl && targetTime) {
       if (stats.lastUrl) {

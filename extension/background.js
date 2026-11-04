@@ -1,7 +1,7 @@
 // WireShed Interceptor - Background Service Worker (Manifest V3)
 // Bypasses browser CORS and Private Network Access limitations using host_permissions: ["<all_urls>"]
 
-const VERSION = '1.1.1'
+const VERSION = '1.2.0'
 
 const SKIP_HEADERS = new Set([
   'host',

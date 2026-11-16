@@ -12,8 +12,8 @@ export function useEndpoints(scope?: { workspaceId?: string }) {
     ['endpoints', scope?.workspaceId],
     () => listEndpoints(scope),
     {
-      revalidateOnFocus: true,
-      dedupingInterval: 0,
+      revalidateOnFocus: false,
+      dedupingInterval: 5000,
     },
   )
 

@@ -60,6 +60,12 @@ const eventColumns = `id, endpoint_id, method, path, headers, query_params, body
 	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
 	       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at`
 
+// eventSummaryColumns projects empty body/raw_body to dramatically reduce network egress
+// during event list/search queries. Full bodies are retrieved on-demand via GetByID.
+const eventSummaryColumns = `id, endpoint_id, method, path, headers, query_params, ''::bytea AS body, '' AS raw_body,
+	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
+	       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at`
+
 // prefixColumns qualifies each column in a comma-separated column list with
 // the given table alias, for use in queries (e.g. CTEs) where the bare
 // column list would be ambiguous.
@@ -419,7 +425,7 @@ func (s *Store) ListByEndpoint(ctx context.Context, endpointID uuid.UUID, limit,
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+eventColumns+`
+		SELECT `+eventSummaryColumns+`
 		FROM webhook_events
 		WHERE endpoint_id = $1
 		ORDER BY received_at DESC
@@ -979,7 +985,7 @@ func (s *Store) SearchByEndpoint(ctx context.Context, endpointID uuid.UUID, filt
 	}
 	where, args := searchWhere(endpointID, filter)
 	args = append(args, limit, max(filter.Offset, 0))
-	query := `SELECT ` + eventColumns + `
+	query := `SELECT ` + eventSummaryColumns + `
 		FROM webhook_events WHERE ` + where + fmt.Sprintf(" ORDER BY received_at DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {

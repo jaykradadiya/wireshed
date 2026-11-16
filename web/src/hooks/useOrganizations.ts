@@ -12,7 +12,8 @@ import type { Organization, OrgMember, OrgRole } from '../types'
 
 export function useOrganizations() {
   const { data, error, isLoading, mutate } = useSWR('organizations', listOrganizations, {
-    revalidateOnFocus: true,
+    revalidateOnFocus: false,
+    dedupingInterval: 5000,
   })
 
   async function disable(orgId: string, reason?: string) {

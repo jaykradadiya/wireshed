@@ -11,7 +11,10 @@ export function useWorkspaces(orgId: string | null) {
   const { data, error, isLoading, mutate } = useSWR(
     orgId ? ['workspaces', orgId] : null,
     () => listWorkspaces(orgId as string),
-    { revalidateOnFocus: true },
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 5000,
+    },
   )
 
   async function create(name: string) {

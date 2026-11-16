@@ -278,8 +278,10 @@ func (s *Server) Handler() http.Handler {
 
 // RunDeliveryScheduler drives persisted retries while the browser bridge remains
 // the delivery transport. A due event remains queued if no receiver is online.
+// Uses a 15-second baseline ticker (and immediate wakeScheduler signals) to prevent
+// excessive database query egress over remote TLS connections.
 func (s *Server) RunDeliveryScheduler(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		s.processDueDeliveries(ctx)

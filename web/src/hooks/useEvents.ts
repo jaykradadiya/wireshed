@@ -27,9 +27,9 @@ export function useEvents(slug: string | null, connected = true) {
       return page
     },
     {
-      refreshInterval: connected ? 0 : 10000,
-      revalidateOnFocus: true,
-      dedupingInterval: 0,
+      refreshInterval: connected ? 0 : 45000,
+      revalidateOnFocus: false,
+      dedupingInterval: 5000,
     },
   )
 
@@ -214,6 +214,9 @@ export function useEventDetail(id: string | null, slug?: string | null, connecte
     let pollTimer: ReturnType<typeof setInterval> | null = null
     if (!connected) {
       pollTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          return
+        }
         void getEvent(id, slug ?? undefined)
           .then((d) => {
             if (!cancelled) {
@@ -222,7 +225,7 @@ export function useEventDetail(id: string | null, slug?: string | null, connecte
             }
           })
           .catch(() => {})
-      }, 10000)
+      }, 45000)
     }
 
     return () => {

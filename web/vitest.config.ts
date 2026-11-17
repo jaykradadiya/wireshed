@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    env: { VITE_API_BASE_URL: '' }, // keep tests independent of web/.env
     include: ['tests/**/*.test.ts'],
   },
 })

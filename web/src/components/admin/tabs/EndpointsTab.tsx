@@ -19,6 +19,7 @@ import type { Endpoint, EndpointStats, SystemMetrics, User } from '../../../type
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { CopyButton } from '@/components/ui/CopyButton'
+import { webhookURL } from '@/lib/apiBase'
 import { aggregateEndpointStats, sortEndpoints } from '@/lib/endpointAnalytics'
 
 type Props = {
@@ -382,7 +383,7 @@ export function EndpointsTab({ endpoints, usersByID, totalAnalytics, metrics: _m
               filteredEndpoints.map((ep) => {
                 const ownerUser = ep.user_id ? usersByID.get(ep.user_id) : null
                 const isPrivate = ep.visibility === 'private'
-                const webhookUrl = `${window.location.origin}/h/${ep.slug}`
+                const webhookUrl = webhookURL(ep.slug)
                 const stats = ep.stats ?? {
                   total_events: 0,
                   total_attempts: 0,

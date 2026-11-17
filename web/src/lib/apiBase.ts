@@ -44,6 +44,11 @@ export function apiURL(path: string): string {
   return `${base}${normalized}`
 }
 
+// Public ingest URL shown in the UI: the API host when configured, else the page origin.
+export function webhookURL(slug: string): string {
+  return `${apiBase() || window.location.origin}/h/${slug}`
+}
+
 export function bridgeWSURL(slug: string, token: string): string {
   const qs = new URLSearchParams({ slug, token })
   const authToken = getAuthToken()

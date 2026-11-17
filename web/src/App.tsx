@@ -21,7 +21,7 @@ import { useWorkspaces } from './hooks/useWorkspaces'
 import { buildEventViews } from './lib/eventViews'
 import { replayDisabledReason } from './lib/forwarding'
 import { useScope } from './lib/ScopeContext'
-import { apiBase } from './lib/apiBase'
+import { apiBase, webhookURL } from './lib/apiBase'
 import { claimEndpoints, getEndpointBySlug, getMe, acceptInvitation } from './lib/api'
 import { clearAuthToken, getAuthToken, getDeviceID, getEndpointToken, saveEndpointToken } from './lib/auth'
 import { parseInviteHash } from './lib/invite'
@@ -377,30 +377,7 @@ export default function App() {
     [events, slug, detail],
   )
 
-  const publicUrl = useMemo(() => {
-    if (!active) return `${window.location.origin}/h/—`
-    const knownBase = endpoints.find((e) => e.public_url)?.public_url
-    const knownPrefix =
-      knownBase && knownBase.lastIndexOf('/h/') !== -1
-        ? knownBase.slice(0, knownBase.lastIndexOf('/h/'))
-        : null
-
-    if (active.public_url) {
-      if (
-        knownPrefix &&
-        active.public_url.startsWith(window.location.origin) &&
-        !knownPrefix.startsWith(window.location.origin)
-      ) {
-        return `${knownPrefix}/h/${active.slug}`
-      }
-      return active.public_url
-    }
-
-    if (knownPrefix && active.slug) {
-      return `${knownPrefix}/h/${active.slug}`
-    }
-    return `${window.location.origin}/h/${active.slug}`
-  }, [active, endpoints])
+  const publicUrl = useMemo(() => webhookURL(active?.slug ?? '—'), [active])
 
   const canReplay =
     Boolean(active?.forward_to?.trim()) && connected && forwarding
@@ -461,7 +438,7 @@ export default function App() {
     if (result.endpoint.secret_key) {
       saveToken(result.endpoint.slug, result.endpoint.secret_key)
       setBridgeToken(result.endpoint.secret_key)
-      const url = result.public_url || `${window.location.origin}/h/${result.endpoint.slug}`
+      const url = webhookURL(result.endpoint.slug)
       setCreatedSecret({
         slug: result.endpoint.slug,
         secret: result.endpoint.secret_key,

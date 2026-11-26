@@ -7,3 +7,12 @@ web/dist/
 .DS_Store
 .agents/
 promo/
+.claude/
+.cursor/
+AGENTS.md
+CLAUDE.md
+skills-lock.json
+design-system/
+.postman/
+postman/
+web/.wrangler/

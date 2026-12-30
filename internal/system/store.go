@@ -14,6 +14,7 @@ import (
 const (
 	ConfigRetentionHours = "retention_hours"
 	ConfigMaxDBSizeMB    = "max_db_size_mb"
+	ConfigMaxEvents      = "max_events_per_endpoint"
 )
 
 var ErrConfigNotFound = errors.New("config key not found")
@@ -45,6 +46,11 @@ func (s *Store) GetInt(ctx context.Context, key string, fallback int) int {
 	if err != nil {
 		return fallback
 	}
+	return ParseInt(val, fallback)
+}
+
+// ParseInt reads a config value stored as a JSON number or a numeric string.
+func ParseInt(val json.RawMessage, fallback int) int {
 	var intVal int
 	if err := json.Unmarshal(val, &intVal); err == nil {
 		return intVal

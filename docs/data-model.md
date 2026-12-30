@@ -54,7 +54,8 @@ Indexes: `(endpoint_id, received_at DESC)`, `idx_webhook_endpoints_user_id`, `id
 | method, path | | |
 | headers, query_params | JSONB | |
 | body | JSONB nullable | Best-effort parse only |
-| raw_body | TEXT NOT NULL | Exact bytes |
+| raw_body | TEXT NOT NULL | Body as text; exact unless `raw_bytes` is set |
+| raw_bytes | BYTEA nullable | Original bytes, set only when the body has NUL bytes or invalid UTF-8 |
 | content_type, ip_address | | |
 | received_at | TIMESTAMPTZ | |
 | forwarding_status | TEXT | `RECEIVED\|FORWARDING\|FORWARDED\|FAILED\|QUEUED\|RETRY_SCHEDULED\|DEAD_LETTERED` |

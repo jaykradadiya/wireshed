@@ -98,7 +98,7 @@ Forwarding statuses: `RECEIVED`, `FORWARDING`, `FORWARDED`, `FAILED`, `QUEUED`, 
 }
 ```
 
-`raw_body` is the exact original request body as a string of those bytes.
+`raw_body` is the original request body as text. When the body is not valid text (NUL bytes or invalid UTF-8), the frame also has `raw_body_base64` with the original bytes, and receivers must forward those instead.
 
 ### event:ack (browser → server)
 

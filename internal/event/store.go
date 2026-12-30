@@ -1,7 +1,6 @@
 package event
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -56,13 +56,13 @@ type ReplayJob struct {
 	FinishedAt        *time.Time `json:"finished_at,omitempty"`
 }
 
-const eventColumns = `id, endpoint_id, method, path, headers, query_params, body, raw_body,
+const eventColumns = `id, endpoint_id, method, path, headers, query_params, body, raw_body, raw_bytes,
 	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
 	       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at`
 
 // eventSummaryColumns projects empty body/raw_body to dramatically reduce network egress
 // during event list/search queries. Full bodies are retrieved on-demand via GetByID.
-const eventSummaryColumns = `id, endpoint_id, method, path, headers, query_params, ''::bytea AS body, '' AS raw_body,
+const eventSummaryColumns = `id, endpoint_id, method, path, headers, query_params, ''::bytea AS body, '' AS raw_body, NULL::bytea AS raw_bytes,
 	       content_type, ip_address, received_at, forwarding_status, forwarded_at,
 	       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at`
 
@@ -78,24 +78,26 @@ func prefixColumns(alias, columns string) string {
 }
 
 type Event struct {
-	ID                 uuid.UUID       `json:"id"`
-	EndpointID         uuid.UUID       `json:"endpoint_id"`
-	Method             string          `json:"method"`
-	Path               string          `json:"path"`
-	Headers            json.RawMessage `json:"headers"`
-	QueryParams        json.RawMessage `json:"query_params"`
-	Body               json.RawMessage `json:"body,omitempty"`
-	RawBody            string          `json:"raw_body"`
-	ContentType        string          `json:"content_type,omitempty"`
-	IPAddress          string          `json:"ip_address,omitempty"`
-	ReceivedAt         time.Time       `json:"received_at"`
-	ForwardingStatus   string          `json:"forwarding_status"`
-	ForwardedAt        *time.Time      `json:"forwarded_at,omitempty"`
-	AttemptCount       int             `json:"attempt_count"`
-	LastError          *string         `json:"last_error,omitempty"`
-	NextAttemptAt      *time.Time      `json:"next_attempt_at,omitempty"`
-	DeliveryDeadlineAt *time.Time      `json:"delivery_deadline_at,omitempty"`
-	DeadLetteredAt     *time.Time      `json:"dead_lettered_at,omitempty"`
+	ID          uuid.UUID       `json:"id"`
+	EndpointID  uuid.UUID       `json:"endpoint_id"`
+	Method      string          `json:"method"`
+	Path        string          `json:"path"`
+	Headers     json.RawMessage `json:"headers"`
+	QueryParams json.RawMessage `json:"query_params"`
+	Body        json.RawMessage `json:"body,omitempty"`
+	RawBody     string          `json:"raw_body"`
+	// RawBytes is the original body, set only when RawBody could not hold it exactly.
+	RawBytes           []byte     `json:"raw_body_base64,omitempty"`
+	ContentType        string     `json:"content_type,omitempty"`
+	IPAddress          string     `json:"ip_address,omitempty"`
+	ReceivedAt         time.Time  `json:"received_at"`
+	ForwardingStatus   string     `json:"forwarding_status"`
+	ForwardedAt        *time.Time `json:"forwarded_at,omitempty"`
+	AttemptCount       int        `json:"attempt_count"`
+	LastError          *string    `json:"last_error,omitempty"`
+	NextAttemptAt      *time.Time `json:"next_attempt_at,omitempty"`
+	DeliveryDeadlineAt *time.Time `json:"delivery_deadline_at,omitempty"`
+	DeadLetteredAt     *time.Time `json:"dead_lettered_at,omitempty"`
 }
 
 type TimelineEntry struct {
@@ -141,6 +143,8 @@ type CreateInput struct {
 	RawBody     []byte
 	ContentType string
 	IPAddress   string
+	// InspectOnlyNote, when set, records that the event is stored but not forwarded.
+	InspectOnlyNote string
 }
 
 type AckInput struct {
@@ -165,6 +169,8 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// CreateReceived stores an incoming webhook together with its first timeline
+// entries in one statement, so an event is never saved without its history.
 func (s *Store) CreateReceived(ctx context.Context, in CreateInput) (Event, error) {
 	headersJSON, err := json.Marshal(in.Headers)
 	if err != nil {
@@ -182,6 +188,7 @@ func (s *Store) CreateReceived(ctx context.Context, in CreateInput) (Event, erro
 	if id == uuid.Nil {
 		id = uuid.New()
 	}
+	text, rawBytes := splitRawBody(in.RawBody)
 	ev := Event{
 		ID:               id,
 		EndpointID:       in.EndpointID,
@@ -190,59 +197,98 @@ func (s *Store) CreateReceived(ctx context.Context, in CreateInput) (Event, erro
 		Headers:          headersJSON,
 		QueryParams:      queryJSON,
 		Body:             bodyJSON,
-		RawBody:          strings.ToValidUTF8(string(bytes.ReplaceAll(in.RawBody, []byte{0}, []byte("\ufffd"))), "\ufffd"),
+		RawBody:          text,
+		RawBytes:         rawBytes,
 		ContentType:      in.ContentType,
 		IPAddress:        in.IPAddress,
 		ForwardingStatus: StatusReceived,
 	}
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO webhook_events (
-			id, endpoint_id, method, path, headers, query_params, body, raw_body,
-			content_type, ip_address, forwarding_status
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		RETURNING received_at, attempt_count
-	`, ev.ID, ev.EndpointID, ev.Method, ev.Path, ev.Headers, ev.QueryParams, nullableJSON(bodyJSON),
-		ev.RawBody, nullIfEmpty(ev.ContentType), nullIfEmpty(ev.IPAddress), ev.ForwardingStatus,
-	).Scan(&ev.ReceivedAt, &ev.AttemptCount)
+	kinds, messages := []string{"received"}, []string{"Webhook received"}
+	if in.InspectOnlyNote != "" {
+		kinds, messages = append(kinds, "inspect_only"), append(messages, in.InspectOnlyNote)
+		ev.LastError = &in.InspectOnlyNote
+	}
+	err = s.insertReceived(ctx, &ev, kinds, messages)
+	if ev.Body != nil && isDataException(err) {
+		// Go accepts some JSON that JSONB rejects, such as "\u0000" or invalid
+		// UTF-8. The parsed copy is best effort, so keep the event without it.
+		ev.Body = nil
+		err = s.insertReceived(ctx, &ev, kinds, messages)
+	}
 	if err != nil {
 		return Event{}, fmt.Errorf("failed to insert webhook event: %w", err)
 	}
-	_ = s.appendTimeline(ctx, ev.ID, "received", "Webhook received", nil)
 	return ev, nil
 }
 
-func (s *Store) MarkForwarding(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE webhook_events SET forwarding_status = $2, next_attempt_at = NULL WHERE id = $1
-	`, id, StatusForwarding)
-	if err != nil {
-		return fmt.Errorf("failed to mark forwarding: %w", err)
+func (s *Store) insertReceived(ctx context.Context, ev *Event, kinds, messages []string) error {
+	return s.pool.QueryRow(ctx, `
+		WITH ev AS (
+			INSERT INTO webhook_events (
+				id, endpoint_id, method, path, headers, query_params, body, raw_body, raw_bytes,
+				content_type, ip_address, forwarding_status, last_error
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			RETURNING id, received_at, attempt_count
+		), timeline AS (
+			INSERT INTO event_delivery_timeline (event_id, type, message, metadata, created_at)
+			SELECT ev.id, t.kind, t.message, 'null'::jsonb, ev.received_at + (t.n - 1) * INTERVAL '1 microsecond'
+			FROM ev, unnest($14::text[], $15::text[]) WITH ORDINALITY AS t(kind, message, n)
+		)
+		SELECT received_at, attempt_count FROM ev
+	`, ev.ID, ev.EndpointID, ev.Method, ev.Path, ev.Headers, ev.QueryParams, nullableJSON(ev.Body),
+		ev.RawBody, ev.RawBytes, nullIfEmpty(ev.ContentType), nullIfEmpty(ev.IPAddress), ev.ForwardingStatus,
+		ev.LastError, kinds, messages,
+	).Scan(&ev.ReceivedAt, &ev.AttemptCount)
+}
+
+// splitRawBody returns the body as text PostgreSQL can store. When that text
+// differs from the original, it also returns the original bytes.
+func splitRawBody(raw []byte) (string, []byte) {
+	text := strings.ToValidUTF8(strings.ReplaceAll(string(raw), "\x00", "\ufffd"), "\ufffd")
+	if text == string(raw) {
+		return text, nil
 	}
-	return s.appendTimeline(ctx, id, "dispatched", "Sent to local receiver", nil)
+	return text, append([]byte(nil), raw...)
+}
+
+// isDataException reports SQLSTATE class 22, PostgreSQL's invalid-value errors.
+func isDataException(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
+}
+
+func (s *Store) MarkForwarding(ctx context.Context, id uuid.UUID) error {
+	return s.markWithTimeline(ctx, id, "dispatched", "Sent to local receiver",
+		`forwarding_status = $4, next_attempt_at = NULL`, StatusForwarding)
 }
 
 func (s *Store) MarkQueued(ctx context.Context, id uuid.UUID, lastError string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE webhook_events
-		SET forwarding_status = $2, last_error = $3, next_attempt_at = NOW()
-		WHERE id = $1
-	`, id, StatusQueued, nullIfEmpty(lastError))
-	if err != nil {
-		return fmt.Errorf("failed to mark queued: %w", err)
-	}
-	return s.appendTimeline(ctx, id, "queued", lastError, nil)
+	return s.markWithTimeline(ctx, id, "queued", lastError,
+		`forwarding_status = $4, last_error = $5, next_attempt_at = NOW()`, StatusQueued, nullIfEmpty(lastError))
 }
 
 func (s *Store) MarkInspectOnly(ctx context.Context, id uuid.UUID, lastError string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE webhook_events
-		SET forwarding_status = $2, last_error = $3, forwarded_at = NULL, next_attempt_at = NULL
-		WHERE id = $1
-	`, id, StatusReceived, nullIfEmpty(lastError))
+	return s.markWithTimeline(ctx, id, "inspect_only", lastError,
+		`forwarding_status = $4, last_error = $5, forwarded_at = NULL, next_attempt_at = NULL`, StatusReceived, nullIfEmpty(lastError))
+}
+
+// markWithTimeline updates an event and records why in one statement. set is a
+// trusted SQL fragment whose arguments start at $4.
+func (s *Store) markWithTimeline(ctx context.Context, id uuid.UUID, kind, message, set string, args ...any) error {
+	tag, err := s.pool.Exec(ctx, `
+		WITH ev AS (
+			UPDATE webhook_events SET `+set+` WHERE id = $1 RETURNING id
+		)
+		INSERT INTO event_delivery_timeline (event_id, type, message, metadata)
+		SELECT id, $2, $3, 'null'::jsonb FROM ev
+	`, append([]any{id, kind, nullIfEmpty(message)}, args...)...)
 	if err != nil {
-		return fmt.Errorf("failed to mark inspect-only: %w", err)
+		return fmt.Errorf("failed to mark event %s: %w", kind, err)
 	}
-	return s.appendTimeline(ctx, id, "inspect_only", lastError, nil)
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) RecordAck(ctx context.Context, in AckInput) (Event, error) {
@@ -394,12 +440,12 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Event, error) {
 	var contentType, ip *string
 	var lastErr *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body,
+		SELECT id, endpoint_id, method, path, headers, query_params, body, raw_body, raw_bytes,
 		       content_type, ip_address, received_at, forwarding_status, forwarded_at,
 		       attempt_count, last_error, next_attempt_at, delivery_deadline_at, dead_lettered_at
 		FROM webhook_events WHERE id = $1
 	`, id).Scan(
-		&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody,
+		&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody, &ev.RawBytes,
 		&contentType, &ip, &ev.ReceivedAt, &ev.ForwardingStatus, &ev.ForwardedAt,
 		&ev.AttemptCount, &lastErr, &ev.NextAttemptAt, &ev.DeliveryDeadlineAt, &ev.DeadLetteredAt,
 	)
@@ -1151,7 +1197,7 @@ func scanEvents(rows pgx.Rows) ([]Event, error) {
 		var contentType, ip *string
 		var lastErr *string
 		if err := rows.Scan(
-			&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody,
+			&ev.ID, &ev.EndpointID, &ev.Method, &ev.Path, &ev.Headers, &ev.QueryParams, &body, &ev.RawBody, &ev.RawBytes,
 			&contentType, &ip, &ev.ReceivedAt, &ev.ForwardingStatus, &ev.ForwardedAt,
 			&ev.AttemptCount, &lastErr, &ev.NextAttemptAt, &ev.DeliveryDeadlineAt, &ev.DeadLetteredAt,
 		); err != nil {

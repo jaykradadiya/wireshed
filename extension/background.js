@@ -1,7 +1,11 @@
 // WireShed Interceptor - Background Service Worker (Manifest V3)
 // Bypasses browser CORS and Private Network Access limitations using host_permissions: ["<all_urls>"]
 
-const VERSION = '1.2.0'
+const VERSION = '1.2.1'
+
+function base64ToBytes(base64) {
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+}
 
 const SKIP_HEADERS = new Set([
   'host',
@@ -131,7 +135,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === 'forward') {
     const payload = message.payload || {}
-    const { method = 'POST', headers = {}, raw_body, event_id } = payload
+    const { method = 'POST', headers = {}, raw_body, raw_body_base64, event_id } = payload
     let targetUrl = String(payload.url || '').trim()
     const started = performance.now()
 
@@ -175,6 +179,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const bodyStr = typeof raw_body === 'string' ? raw_body : (raw_body ? String(raw_body) : '')
     // Store full body for inspection/copying (capped at 500kB to protect memory)
     const bodyStored = bodyStr.length > 500000 ? bodyStr.slice(0, 500000) : bodyStr
+    // Original bytes, kept so a non-text body replays exactly
+    const bodyBase64 = raw_body_base64 && raw_body_base64.length <= 200000 ? raw_body_base64 : undefined
     const bodyPreview = bodyStr.length > 4000 ? bodyStr.slice(0, 4000) : bodyStr
 
     const abortCtrl = new AbortController()
@@ -183,7 +189,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     fetch(targetUrl, {
       method,
       headers: reqHeaders,
-      body: hasBody ? raw_body : undefined,
+      body: hasBody ? (raw_body_base64 ? base64ToBytes(raw_body_base64) : raw_body) : undefined,
       signal: abortCtrl.signal,
     })
       .then(async (res) => {
@@ -216,6 +222,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           duration_ms: duration,
           headers,
           body: bodyStored,
+          body_base64: bodyBase64,
           body_preview: bodyPreview,
           error: '',
         })
@@ -256,6 +263,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           duration_ms: duration,
           headers,
           body: bodyStored,
+          body_base64: bodyBase64,
           body_preview: bodyPreview,
           error: errorMsg,
         })

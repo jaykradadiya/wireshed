@@ -167,7 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
       e.currentTarget.disabled = true
       e.currentTarget.textContent = 'Replaying…'
       chrome.runtime.sendMessage(
-        { action: 'forward', payload: { method: item.method, url: item.url, headers: item.headers, raw_body: raw, event_id: item.event_id } },
+        { action: 'forward', payload: { method: item.method, url: item.url, headers: item.headers, raw_body: raw, raw_body_base64: item.body_base64, event_id: item.event_id } },
         () => { selectedId = null; loadData() } // new entry lands on top; select it
       )
     })

@@ -31,4 +31,4 @@ WireShed is a single Go monolith (`cmd/server`) plus a React dashboard (`web/`).
 
 ## Frozen path
 
-`ReadAll` → `raw_body` → store → dispatch exact bytes. Features may observe; must not re-serialize the body.
+`ReadAll` → `raw_body` (plus `raw_bytes` when the body is not valid text) → store → dispatch exact bytes. Accepting a webhook takes one read and one write; a rate limit or forwarding adds one or two more (see [benchmarks](benchmarks.md)). Features may observe; must not re-serialize the body.

@@ -30,7 +30,9 @@ type DispatchEvent struct {
 	Headers     map[string]string `json:"headers"`
 	QueryParams map[string]string `json:"query_params"`
 	RawBody     string            `json:"raw_body"`
-	ForwardTo   string            `json:"forward_to"`
+	// RawBytes is sent only when the body is not valid text, so RawBody is not exact.
+	RawBytes  []byte `json:"raw_body_base64,omitempty"`
+	ForwardTo string `json:"forward_to"`
 }
 
 type AckFrame struct {

@@ -28,6 +28,7 @@ import (
 	"github.com/wireshed/wireshed/internal/feedback"
 	"github.com/wireshed/wireshed/internal/metrics"
 	"github.com/wireshed/wireshed/internal/organization"
+	"github.com/wireshed/wireshed/internal/system"
 )
 
 const (
@@ -54,7 +55,7 @@ type EndpointStore interface {
 	GetActiveBySlug(ctx context.Context, slug string) (endpoint.Endpoint, error)
 	Update(ctx context.Context, id uuid.UUID, in endpoint.UpdateInput) (endpoint.Endpoint, error)
 	Delete(ctx context.Context, id uuid.UUID) error
-	PermitsIP(ctx context.Context, endpointID uuid.UUID, ip string) (bool, error)
+	GetForIngest(ctx context.Context, slug, maxEventsKey string) (endpoint.IngestTarget, error)
 	ConsumeRateLimit(ctx context.Context, endpointID uuid.UUID, limit int) (bool, error)
 	ListIPRules(ctx context.Context, endpointID uuid.UUID) ([]endpoint.IPRule, error)
 	ReplaceIPRules(ctx context.Context, endpointID uuid.UUID, rules []endpoint.IPRule) error
@@ -1853,7 +1854,7 @@ func (s *Server) handleAdminDeleteFeedback(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	ep, err := s.endpoints.GetActiveBySlug(r.Context(), slug)
+	target, err := s.endpoints.GetForIngest(r.Context(), slug, system.ConfigMaxEvents)
 	if err != nil {
 		if errors.Is(err, endpoint.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "endpoint not found")
@@ -1863,6 +1864,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	ep := target.Endpoint
 	if ep.IsPaused {
 		message := ep.MaintenanceReason
 		if message == "" {
@@ -1872,13 +1874,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requestIP := s.clientIP(r)
-	permitted, err := s.endpoints.PermitsIP(r.Context(), ep.ID, requestIP)
-	if err != nil {
-		s.logger.Error("failed to evaluate endpoint IP rules", "error", err, "endpoint_id", ep.ID)
-		writeError(w, http.StatusInternalServerError, "failed to evaluate endpoint access rules")
-		return
-	}
-	if !permitted {
+	if !endpoint.PermitsIP(target.IPRules, requestIP) {
 		writeError(w, http.StatusForbidden, "source IP is not permitted")
 		return
 	}
@@ -1919,6 +1915,8 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		RawBody:     raw,
 		ContentType: r.Header.Get("Content-Type"),
 		IPAddress:   requestIP,
+
+		InspectOnlyNote: inspectOnlyNote(ep),
 	})
 	if err != nil {
 		s.logger.Error("failed to store event", "error", err)
@@ -1929,8 +1927,8 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	effectiveLimit := 100
 	if ep.MaxStoredEvents != nil && *ep.MaxStoredEvents > 0 {
 		effectiveLimit = *ep.MaxStoredEvents
-	} else if s.system != nil {
-		effectiveLimit = s.system.GetInt(r.Context(), "max_events_per_endpoint", 100)
+	} else {
+		effectiveLimit = system.ParseInt(target.DefaultMaxEvents, effectiveLimit)
 	}
 	if s.evictor != nil {
 		s.evictor.Enqueue(ep.ID, effectiveLimit)
@@ -1975,11 +1973,42 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 			s.unregisterWaiter(ev.ID)
 		}
 	} else {
-		s.forwardEvent(ep, ev)
+		s.forwardNewEvent(ep, ev)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_, _ = w.Write(bodyResponse)
+}
+
+const noForwardTargetNote = "forward_to not set — event stored for inspection only"
+
+// inspectOnlyNote returns the note to save with a new event that has nowhere to
+// go. Strict-ordering endpoints return "" because an older delivery still in
+// flight has to be checked first.
+func inspectOnlyNote(ep endpoint.Endpoint) string {
+	if ep.StrictOrdering || strings.TrimSpace(ep.ForwardTo) != "" {
+		return ""
+	}
+	return noForwardTargetNote
+}
+
+// forwardNewEvent forwards a just-stored event, skipping the extra writes when
+// it was already saved as inspect-only.
+func (s *Server) forwardNewEvent(ep endpoint.Endpoint, ev event.Event) {
+	if inspectOnlyNote(ep) != "" {
+		s.broadcastInspectOnly(ep, ev)
+		return
+	}
+	s.forwardEvent(ep, ev)
+}
+
+func (s *Server) broadcastInspectOnly(ep endpoint.Endpoint, ev event.Event) {
+	s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
+		EventID:          ev.ID,
+		ForwardingStatus: event.StatusReceived,
+		AttemptCount:     ev.AttemptCount,
+		LastError:        strPtr(noForwardTargetNote),
+	})
 }
 
 func (s *Server) forwardEvent(ep endpoint.Endpoint, ev event.Event) bool {
@@ -2006,15 +2035,10 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 		}
 	}
 	if strings.TrimSpace(ep.ForwardTo) == "" {
-		if err := s.events.MarkInspectOnly(ctx, ev.ID, "forward_to not set — event stored for inspection only"); err != nil {
+		if err := s.events.MarkInspectOnly(ctx, ev.ID, noForwardTargetNote); err != nil {
 			s.logger.Error("failed to mark inspect-only", "error", err, "event_id", ev.ID)
 		}
-		s.hub.BroadcastUpdated(ep.Slug, bridge.UpdatedFrame{
-			EventID:          ev.ID,
-			ForwardingStatus: event.StatusReceived,
-			AttemptCount:     ev.AttemptCount,
-			LastError:        strPtr("forward_to not set — event stored for inspection only"),
-		})
+		s.broadcastInspectOnly(ep, ev)
 		return false
 	}
 	started := time.Now()
@@ -2032,6 +2056,7 @@ func (s *Server) forwardEventWithOpts(ep endpoint.Endpoint, ev event.Event, forc
 		Headers:     headers,
 		QueryParams: query,
 		RawBody:     ev.RawBody,
+		RawBytes:    ev.RawBytes,
 		ForwardTo:   ep.ForwardTo,
 	})
 	status := event.StatusForwarding
@@ -2906,6 +2931,8 @@ func (s *Server) handleTestEvent(w http.ResponseWriter, r *http.Request) {
 		RawBody:     raw,
 		ContentType: "application/json",
 		IPAddress:   "test",
+
+		InspectOnlyNote: inspectOnlyNote(ep),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create test event")
@@ -2915,7 +2942,7 @@ func (s *Server) handleTestEvent(w http.ResponseWriter, r *http.Request) {
 		"event_id": ev.ID.String(),
 		"status":   "accepted",
 	})
-	s.forwardEvent(ep, ev)
+	s.forwardNewEvent(ep, ev)
 }
 
 func flattenHeaders(h http.Header) map[string]string {

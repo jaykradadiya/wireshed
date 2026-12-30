@@ -65,6 +65,8 @@ export interface WebhookEvent {
   query_params: Record<string, string> | string
   body?: unknown
   raw_body: string
+  /** Original bytes, sent only when the body is not valid text. */
+  raw_body_base64?: string
   content_type?: string
   ip_address?: string
   received_at: string
@@ -194,6 +196,8 @@ export interface DispatchFrame {
   headers: Record<string, string>
   query_params: Record<string, string>
   raw_body: string
+  /** Original bytes, sent only when the body is not valid text. */
+  raw_body_base64?: string
   forward_to: string
 }
 

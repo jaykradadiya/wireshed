@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wireshed/wireshed/internal/database"
@@ -34,6 +36,30 @@ func Open(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
 	return pool
+}
+
+// QueryCounter counts statements sent to PostgreSQL.
+type QueryCounter struct{ atomic.Int64 }
+
+func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.Add(1)
+	return ctx
+}
+
+func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// OpenCounted is Open with a counter on every statement the pool runs.
+func OpenCounted(t *testing.T) (*pgxpool.Pool, *QueryCounter) {
+	t.Helper()
+	cfg := Open(t).Config()
+	counter := &QueryCounter{}
+	cfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("failed to open counted test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool, counter
 }
 
 func Reset(t *testing.T, pool *pgxpool.Pool) {

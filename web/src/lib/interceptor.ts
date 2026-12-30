@@ -101,6 +101,7 @@ export async function forwardViaInterceptor(
   headers: Record<string, string> | undefined,
   rawBody: string | undefined,
   eventId: string,
+  rawBodyBase64?: string,
   timeoutMs = 16500
 ): Promise<InterceptorForwardResult> {
   ensureListener()
@@ -136,6 +137,7 @@ export async function forwardViaInterceptor(
           method,
           headers: headers ?? {},
           raw_body: rawBody,
+          raw_body_base64: rawBodyBase64,
         },
       },
       '*'

@@ -87,6 +87,7 @@ type testEnv struct {
 	organizations *organization.Store
 	feedback      *feedback.Store
 	hub           *fakeHub
+	queries       *testutil.QueryCounter
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -96,7 +97,7 @@ func newTestEnv(t *testing.T) *testEnv {
 
 func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 	t.Helper()
-	pool := testutil.Open(t)
+	pool, queries := testutil.OpenCounted(t)
 	testutil.Reset(t, pool)
 	hub := &fakeHub{}
 	endpoints := endpoint.NewStore(pool)
@@ -121,6 +122,8 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 		WebOrigin:     webOrigin,
 		PublicBase:    "http://localhost:8080",
 		MaxBodyBytes:  1 << 20,
+		// httptest requests come from this address, so X-Forwarded-For is honoured.
+		TrustedProxies: "192.0.2.1",
 	})
 	return &testEnv{
 		handler:       srv.Handler(),
@@ -132,6 +135,7 @@ func newTestEnvWithOrigin(t *testing.T, webOrigin string) *testEnv {
 		organizations: organizationStore,
 		feedback:      feedbackStore,
 		hub:           hub,
+		queries:       queries,
 	}
 }
 

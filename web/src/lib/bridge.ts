@@ -1,5 +1,6 @@
 import type { AckFrame, BridgeFrame, DispatchFrame } from '../types'
 import { bridgeWSURL } from './apiBase'
+import { base64ToBytes } from './bytes'
 import { isInterceptorAvailable, forwardViaInterceptor } from './interceptor'
 
 export type BridgeHandlers = {
@@ -301,7 +302,8 @@ export class BridgeClient {
           frame.method || 'POST',
           frame.headers,
           frame.raw_body,
-          frame.event_id
+          frame.event_id,
+          frame.raw_body_base64
         )
 
         const isExtensionFailure =
@@ -350,7 +352,7 @@ export class BridgeClient {
       const res = await fetch(url, {
         method: frame.method || 'POST',
         headers,
-        body: hasBody ? frame.raw_body : undefined,
+        body: hasBody ? (frame.raw_body_base64 ? base64ToBytes(frame.raw_body_base64) : frame.raw_body) : undefined,
         mode: 'cors',
         signal: abortCtrl?.signal,
       })

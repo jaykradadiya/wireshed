@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -281,59 +282,67 @@ func (s *Store) ClaimDeviceEndpoints(ctx context.Context, deviceID string, userI
 }
 
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (Endpoint, error) {
-	var ep Endpoint
-	var devID, maintenanceReason *string
-	err := s.pool.QueryRow(ctx, `
+	ep, err := scanEndpoint(s.pool.QueryRow(ctx, `
 		SELECT `+endpointColumns+`
 		FROM webhook_endpoints WHERE id = $1
-	`, id).Scan(
-		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
-		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
-		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
-	)
+	`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
 	}
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to get endpoint: %w", err)
 	}
-	if devID != nil {
-		ep.DeviceID = *devID
-	}
-	if maintenanceReason != nil {
-		ep.MaintenanceReason = *maintenanceReason
-	}
 	return ep, nil
 }
 
 func (s *Store) GetBySlug(ctx context.Context, slug string) (Endpoint, error) {
-	var ep Endpoint
-	var devID, maintenanceReason *string
-	err := s.pool.QueryRow(ctx, `
+	ep, err := scanEndpoint(s.pool.QueryRow(ctx, `
 		SELECT `+endpointColumns+`
 		FROM webhook_endpoints WHERE slug = $1
-	`, slug).Scan(
-		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
-		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
-		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
-	)
+	`, slug))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound
 	}
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("failed to get endpoint by slug: %w", err)
 	}
-	if maintenanceReason != nil {
-		ep.MaintenanceReason = *maintenanceReason
-	}
-	if devID != nil {
-		ep.DeviceID = *devID
-	}
 	return ep, nil
+}
+
+// IngestTarget is everything needed to decide whether to accept a webhook.
+type IngestTarget struct {
+	Endpoint Endpoint
+	IPRules  []IPRule
+	// DefaultMaxEvents is the raw system setting, or nil when it is not set.
+	DefaultMaxEvents json.RawMessage
+}
+
+// GetForIngest loads an active endpoint, its IP rules and the default event
+// limit in one query. Nothing is cached, so pausing an endpoint or blocking an
+// address applies to the next webhook.
+func (s *Store) GetForIngest(ctx context.Context, slug, maxEventsKey string) (IngestTarget, error) {
+	var rules, maxEvents []byte
+	row := s.pool.QueryRow(ctx, `
+		SELECT `+endpointColumns+`,
+		       (SELECT jsonb_agg(jsonb_build_object('id', r.id, 'cidr', r.cidr::text, 'action', r.action))
+		        FROM endpoint_ip_rules r WHERE r.endpoint_id = webhook_endpoints.id),
+		       (SELECT c.value FROM system_configs c WHERE c.key = $2)
+		FROM webhook_endpoints WHERE slug = $1
+	`, slug, maxEventsKey)
+	ep, err := scanEndpoint(row, &rules, &maxEvents)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !ep.IsActive) {
+		return IngestTarget{}, ErrNotFound
+	}
+	if err != nil {
+		return IngestTarget{}, fmt.Errorf("failed to get endpoint for ingest: %w", err)
+	}
+	target := IngestTarget{Endpoint: ep, DefaultMaxEvents: maxEvents}
+	if len(rules) > 0 {
+		if err := json.Unmarshal(rules, &target.IPRules); err != nil {
+			return IngestTarget{}, fmt.Errorf("failed to read endpoint ip rules: %w", err)
+		}
+	}
+	return target, nil
 }
 
 func (s *Store) GetActiveBySlug(ctx context.Context, slug string) (Endpoint, error) {
@@ -454,44 +463,34 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 
 // PermitsIP applies endpoint CIDR rules. Explicit blocks always win; when one
 // or more allow rules exist, an address must match an allow rule as well.
-func (s *Store) PermitsIP(ctx context.Context, endpointID uuid.UUID, ip string) (bool, error) {
+// PermitsIP applies IP rules to an address. A matching block rule always wins;
+// if any allow rule exists, the address must match one of them.
+func PermitsIP(rules []IPRule, ip string) bool {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
-		return false, nil
+		return false
 	}
 	addr = addr.Unmap()
-	rows, err := s.pool.Query(ctx, `SELECT cidr::text, action FROM endpoint_ip_rules WHERE endpoint_id = $1`, endpointID)
-	if err != nil {
-		return false, fmt.Errorf("failed to list endpoint ip rules: %w", err)
-	}
-	defer rows.Close()
 	hasAllow, allowed := false, false
-	for rows.Next() {
-		var cidr, action string
-		if err := rows.Scan(&cidr, &action); err != nil {
-			return false, fmt.Errorf("failed to scan endpoint ip rule: %w", err)
-		}
-		prefix, err := netip.ParsePrefix(cidr)
+	for _, rule := range rules {
+		prefix, err := netip.ParsePrefix(rule.CIDR)
 		if err != nil {
 			continue
 		}
-		if action == "allow" {
+		if rule.Action == "allow" {
 			hasAllow = true
 		}
 		if !prefix.Contains(addr) {
 			continue
 		}
-		if action == "block" {
-			return false, nil
+		if rule.Action == "block" {
+			return false
 		}
-		if action == "allow" {
+		if rule.Action == "allow" {
 			allowed = true
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	return !hasAllow || allowed, nil
+	return !hasAllow || allowed
 }
 
 func (s *Store) ReplaceIPRules(ctx context.Context, endpointID uuid.UUID, rules []IPRule) error {
@@ -567,25 +566,34 @@ func (s *Store) PruneRateWindows(ctx context.Context, olderThan time.Duration) (
 	return tag.RowsAffected(), nil
 }
 
+func scanEndpoint(row pgx.Row, extra ...any) (Endpoint, error) {
+	var ep Endpoint
+	var devID, maintenanceReason *string
+	dest := []any{
+		&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
+		&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
+		&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
+		&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
+		&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
+	}
+	if err := row.Scan(append(dest, extra...)...); err != nil {
+		return Endpoint{}, err
+	}
+	if devID != nil {
+		ep.DeviceID = *devID
+	}
+	if maintenanceReason != nil {
+		ep.MaintenanceReason = *maintenanceReason
+	}
+	return ep, nil
+}
+
 func scanEndpoints(rows pgx.Rows) ([]Endpoint, error) {
 	out := make([]Endpoint, 0)
 	for rows.Next() {
-		var ep Endpoint
-		var devID, maintenanceReason *string
-		if err := rows.Scan(
-			&ep.ID, &ep.UserID, &devID, &ep.Name, &ep.Slug, &ep.SecretKey, &ep.ForwardTo,
-			&ep.Visibility, &ep.CustomResponseCode, &ep.CustomResponseBody, &ep.IsActive, &ep.IsPaused, &maintenanceReason,
-			&ep.MaxBodyBytes, &ep.RateLimitPerMinute, &ep.ResponseMode, &ep.RetentionHours, &ep.MaxStoredEvents, &ep.RetryMaxAttempts,
-			&ep.RetryWindowHours, &ep.RetryInitialDelaySecs, &ep.RetryBackoffMultiplier, &ep.StrictOrdering,
-			&ep.DeliveryReceiverUserID, &ep.WorkspaceID, &ep.CreatedByUserID, &ep.CreatedAt,
-		); err != nil {
+		ep, err := scanEndpoint(rows)
+		if err != nil {
 			return nil, fmt.Errorf("failed to scan endpoint: %w", err)
-		}
-		if devID != nil {
-			ep.DeviceID = *devID
-		}
-		if maintenanceReason != nil {
-			ep.MaintenanceReason = *maintenanceReason
 		}
 		out = append(out, ep)
 	}

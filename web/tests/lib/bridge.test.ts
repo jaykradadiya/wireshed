@@ -154,6 +154,24 @@ describe('BridgeClient flows', () => {
     expect(ack.type).toBe('event:ack')
   })
 
+  it('forwards the original bytes when the body is not valid text', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200, text: async () => '', headers: { forEach: () => {} } })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new BridgeClient('demo', 'tok', {})
+    client.connect()
+    await Promise.resolve()
+    const ws = MockWebSocket.instances[0]!
+    client.setForwarding(true)
+    void ws.onmessage?.({
+      data: JSON.stringify(dispatchFrame({ raw_body: 'a\ufffd\ufffd', raw_body_base64: 'YQD/' })),
+    })
+    await vi.waitFor(() => {
+      expect(ws.sent.length).toBe(1)
+    })
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(Array.from(init.body as Uint8Array)).toEqual([0x61, 0x00, 0xff])
+  })
+
   it('acks fetch failures', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Failed to fetch')))
     const client = new BridgeClient('demo', 'tok', {})
